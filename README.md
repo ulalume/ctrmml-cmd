@@ -86,13 +86,6 @@ string; callers may read it repeatedly after rendering stops.
 }
 ```
 
-## C API
-
-Public header: `src/ctrmml_cmd_c_api.h`.
-
-- `ctrmml_cmd_check_file_json`
-- `ctrmml_cmd_check_text_json`
-
 ## STDIN mode
 
 Use `--stdin --path <path>` when you want to pass MML via stdin. The `--path` value is used as the base path for resolving relative assets.
