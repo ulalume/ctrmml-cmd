@@ -99,8 +99,7 @@ set(CTRMML_CMD_CORE_SOURCES
   "${CTRMML_TEMPLATE_SRC}"
   src/vgm_export.cpp
   src/wav_export.cpp
-  src/ctrmml_cmd.cpp
-  src/ctrmml_cmd_c_api.cpp)
+  src/ctrmml_cmd.cpp)
 
 # Keep the C sources in their own STATIC library so the project-wide
 # CMAKE_CXX_STANDARD does not leak C++ flags onto C compilations. MSBuild
