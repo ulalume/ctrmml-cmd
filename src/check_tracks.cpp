@@ -3,8 +3,10 @@
 #include <functional>
 #include <set>
 #include <unordered_map>
+#include <utility>
 
 #include "highlight_tracker.h"
+#include "platform/mdsdrv.h"
 #include "player.h"
 #include "stringf.h"
 #include "track.h"
@@ -79,6 +81,24 @@ namespace
 		return nullptr;
 	}
 
+	// The error of ctrmml for a command without all of its values, which it
+	// finds only when it plays or converts the command.
+	std::string missing_values(const Tag &command)
+	{
+		constexpr std::pair<const char *, size_t> kValueCounts[] = {
+				{"mode", 1}, {"lfo", 2}, {"lfodelay", 1}, {"lforate", 1}, {"fm3", 1},
+				{"write", 2}, {"pcmrate", 1}, {"pcmmode", 1}, {"cmd", 1}};
+		size_t needed = MDSDRV_get_register(command.at(0)) ? 1 : 0;
+		for (const auto &[name, count] : kValueCounts)
+		{
+			if (iequal(command[0], name))
+				needed = count;
+		}
+		if (command.size() > needed)
+			return std::string();
+		return "not enough parameters for '" + command[0] + "' command";
+	}
+
 	std::string outside_rom_range(int note)
 	{
 		if (note < kLowestRomNote)
@@ -92,7 +112,7 @@ namespace
 
 namespace ctrmml_cmd
 {
-	std::vector<CheckMessage> check_tracks(Song &song, const std::string &path)
+	void check_tracks(Song &song, const std::string &path, CheckReport &report)
 	{
 		const std::set<int> drum_tracks = find_drum_tracks(song);
 		std::unordered_map<const Event *, int> event_tracks;
@@ -102,10 +122,9 @@ namespace ctrmml_cmd
 				event_tracks.emplace(&event, id);
 		}
 
-		std::vector<CheckMessage> unsupported;
 		std::vector<CheckMessage> channel_notes;
 		std::vector<CheckMessage> macro_notes;
-		std::set<const Event *> reported_notes;
+		std::set<const Event *> reported;
 		for (auto &[track_id, track] : song.get_track_map())
 		{
 			if (track_id >= kChannelTrackCount)
@@ -116,28 +135,35 @@ namespace ctrmml_cmd
 			bool drum_mode = false;
 			ChannelWalker(song, track, [&](const Event &event, const Event *source) {
 				const int event_track = event_tracks.at(source);
-				const std::string channel_name = stringf(" (channel %c", 'A' + channel)
-						+ (event_track == channel ? ")" : stringf(", macro *%d)", event_track));
+				const auto channel_name = [&] {
+					return stringf(" (channel %c", 'A' + channel)
+							+ (event_track == channel ? ")" : stringf(", macro *%d)", event_track));
+				};
 
+				if (event.type == Event::PLATFORM)
+				{
+					const std::string text = missing_values(song.get_platform_command(event.param));
+					if (!text.empty() && reported.insert(source).second)
+						report.errors.push_back(message_at(event.reference, path, text, "playback_error"));
+				}
 				const char *text = is_psg ? unsupported_on_psg(song, event) : nullptr;
 				if (text && reported_unsupported.insert(source).second)
-					unsupported.push_back(message_at(event.reference, path, text + channel_name, "playback_unsupported_warning"));
+					report.warnings.push_back(message_at(event.reference, path, text + channel_name(), "playback_unsupported_warning"));
 
 				if (event.type == Event::DRUM_MODE)
 					drum_mode = event.param != 0;
 				if (event.type != Event::NOTE || drum_mode || drum_tracks.count(channel))
 					return;
 				const std::string range = outside_rom_range(event.param);
-				if (range.empty() || !reported_notes.insert(source).second)
+				if (range.empty() || !reported.insert(source).second)
 					return;
 				if (event_track == channel)
 					channel_notes.push_back(message_at(event.reference, path, range + ".", "rom_note_range_warning"));
 				else
-					macro_notes.push_back(message_at(event.reference, path, range + channel_name, "rom_note_range_warning"));
+					macro_notes.push_back(message_at(event.reference, path, range + channel_name(), "rom_note_range_warning"));
 			});
 		}
-		unsupported.insert(unsupported.end(), channel_notes.begin(), channel_notes.end());
-		unsupported.insert(unsupported.end(), macro_notes.begin(), macro_notes.end());
-		return unsupported;
+		report.warnings.insert(report.warnings.end(), channel_notes.begin(), channel_notes.end());
+		report.warnings.insert(report.warnings.end(), macro_notes.begin(), macro_notes.end());
 	}
 }

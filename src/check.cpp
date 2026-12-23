@@ -156,8 +156,7 @@ namespace ctrmml_cmd
 			return report;
 
 		report.errors = check_instruments(*compiled.song, source, path);
-		const std::vector<CheckMessage> warnings = check_tracks(*compiled.song, path);
-		report.warnings.insert(report.warnings.end(), warnings.begin(), warnings.end());
+		check_tracks(*compiled.song, path, report);
 		if (report.errors.empty())
 		{
 			const std::string playback_error = find_playback_error(compiled.song);
