@@ -20,7 +20,6 @@
 #include "song_blob.h"
 #include "song_export.h"
 #include "stringf.h"
-#include "template_rom_data.h"
 
 namespace
 {
@@ -34,10 +33,7 @@ namespace
 	std::string g_check_json_result;
 	std::string g_track_json;
 	std::string g_channel_json;
-	RomBuildResult g_quickrom_result;
-	size_t g_quickrom_rom_size = 0;
 	std::string g_quickrom_info;
-	MdslinkOutput g_mdslink_output;
 	std::string g_mdslink_info;
 
 	void set_error(const std::string &msg)
@@ -260,32 +256,14 @@ extern "C" int ctrmml_cmd_wasm_quickrom(const char **input_paths,
 		return 1;
 	}
 
-	RomBuildOptions rom_opts;
-	if (!populate_inputs(rom_opts.inputs, input_paths, count))
+	std::vector<std::string> inputs;
+	if (!populate_inputs(inputs, input_paths, count))
 		return 1;
-	rom_opts.template_rom_bytes.assign(
-			ctrmml_embedded::kTemplateRomData,
-			ctrmml_embedded::kTemplateRomData + ctrmml_embedded::kTemplateRomSize);
-	rom_opts.output_rom_path = out_path;
-
-	auto result = run_rom_build(rom_opts);
-	g_quickrom_result = result;
-	g_quickrom_rom_size = 0;
-	if (!result.ok)
-	{
-		set_error(result.error);
-		return 1;
-	}
-	std::error_code ec;
-	auto fsize = std::filesystem::file_size(out_path, ec);
-	if (!ec)
-		g_quickrom_rom_size = static_cast<size_t>(fsize);
-	return 0;
+	return run([&] { g_quickrom_info = format_rom_summary(build_rom(inputs, out_path)); });
 }
 
 extern "C" const char *ctrmml_cmd_wasm_get_quickrom_info()
 {
-	g_quickrom_info = format_rom_build_summary(g_quickrom_result, g_quickrom_rom_size);
 	return g_quickrom_info.c_str();
 }
 
@@ -306,15 +284,14 @@ extern "C" int ctrmml_cmd_wasm_mdslink(const char **input_paths,
 	if (!populate_inputs(inputs, input_paths, count))
 		return 1;
 	return run([&] {
-		MdslinkOutput output = link_songs(inputs);
+		const MdslinkOutput output = link_songs(inputs);
 		write_mdslink_output(output, {seq_out, pcm_out, asm_header_out, c_header_out});
-		g_mdslink_output = std::move(output);
+		g_mdslink_info = format_mdslink_summary(output);
 	});
 }
 
 extern "C" const char *ctrmml_cmd_wasm_get_mdslink_info()
 {
-	g_mdslink_info = format_mdslink_summary(g_mdslink_output);
 	return g_mdslink_info.c_str();
 }
 

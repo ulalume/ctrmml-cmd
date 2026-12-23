@@ -1,681 +1,158 @@
 #include "rom_builder.h"
 
 #include <algorithm>
-#include <cctype>
-#include <cstring>
-#include <iomanip>
-#include <limits>
+#include <array>
+#include <optional>
 #include <sstream>
-#include <vector>
+#include <stdexcept>
 
 #include "binary_file.h"
-#include "exception_text.h"
+#include "mdslink_tool.h"
+#include "stringf.h"
+#include "template_rom_data.h"
 
 namespace
 {
-	constexpr size_t kHeaderChecksumOffset = 0x18e;
-	constexpr size_t kHeaderRomEndOffset = 0x1a4;
-	constexpr size_t kChecksumStartOffset = 0x200;
+	constexpr size_t kHeaderChecksum = 0x18e;
+	constexpr size_t kHeaderRomEnd = 0x1a4;
+	constexpr size_t kHeaderEnd = 0x200;
 	constexpr size_t kMaxRomSize = 0x400000;
-	constexpr uint32_t kPcmAlignment = 0x8000;
-	constexpr uint16_t kLeaAbsLongA2Opcode = 0x45f9;
-	constexpr char kTemplateMagic[] = "CTRMROM0";
-	constexpr size_t kTemplateMagicSize = sizeof(kTemplateMagic) - 1;
-	constexpr size_t kTemplateMetaSize = kTemplateMagicSize + 16;
-	constexpr char kConfigMagic[] = "CTRMCFG0";
-	constexpr size_t kConfigMagicSize = sizeof(kConfigMagic) - 1;
-	constexpr size_t kConfigMetaSize = kConfigMagicSize + 16;
+	constexpr size_t kPcmAlignment = 0x8000;
+	constexpr uint32_t kLeaAbsoluteLongA2 = 0x45f9;
 
-	struct SlotLayout
+	uint32_t read_be(const std::vector<uint8_t> &bytes, size_t offset, int size)
 	{
-		uint32_t seq_offset = 0;
-		uint32_t seq_size = 0;
-		uint32_t pcm_offset = 0;
-		uint32_t pcm_size = 0;
-		bool from_marker = false;
-	};
-
-	struct RuntimeConfigOffsets
-	{
-		uint32_t bgm_min_offset = 0;
-		uint32_t bgm_max_offset = 0;
-		uint32_t se_min_offset = 0;
-		uint32_t se_max_offset = 0;
-	};
-
-	struct RuntimeConfigValues
-	{
-		uint16_t bgm_min = 0;
-		uint16_t bgm_max = 0;
-		uint16_t se_min = 0;
-		uint16_t se_max = 0;
-	};
-
-	uint32_t read_be32(const std::vector<uint8_t> &bytes, size_t offset)
-	{
-		return (static_cast<uint32_t>(bytes[offset]) << 24)
-					 | (static_cast<uint32_t>(bytes[offset + 1]) << 16)
-					 | (static_cast<uint32_t>(bytes[offset + 2]) << 8)
-					 | static_cast<uint32_t>(bytes[offset + 3]);
+		uint32_t value = 0;
+		for (int i = 0; i < size; ++i)
+			value = (value << 8) | bytes.at(offset + i);
+		return value;
 	}
 
-	void write_be32(std::vector<uint8_t> &bytes, size_t offset, uint32_t value)
+	void write_be(std::vector<uint8_t> &bytes, size_t offset, int size, uint32_t value)
 	{
-		bytes[offset] = static_cast<uint8_t>((value >> 24) & 0xffu);
-		bytes[offset + 1] = static_cast<uint8_t>((value >> 16) & 0xffu);
-		bytes[offset + 2] = static_cast<uint8_t>((value >> 8) & 0xffu);
-		bytes[offset + 3] = static_cast<uint8_t>(value & 0xffu);
+		for (int i = size; i-- > 0; value >>= 8)
+			bytes.at(offset + i) = static_cast<uint8_t>(value);
 	}
 
-	void write_be16(std::vector<uint8_t> &bytes, size_t offset, uint16_t value)
+	//! The four words after a marker in the template ROM.
+	std::array<uint32_t, 4> read_marker(const std::vector<uint8_t> &rom, const std::string &marker)
 	{
-		bytes[offset] = static_cast<uint8_t>((value >> 8) & 0xffu);
-		bytes[offset + 1] = static_cast<uint8_t>(value & 0xffu);
+		const auto found = std::search(rom.begin(), rom.end(), marker.begin(), marker.end());
+		if (found == rom.end())
+			throw std::runtime_error("template marker " + marker + " not found. "
+					"Use a marker-enabled template ROM built from the updated MDSDRV.");
+		const size_t offset = found - rom.begin() + marker.size();
+		return {read_be(rom, offset, 4), read_be(rom, offset + 4, 4),
+				read_be(rom, offset + 8, 4), read_be(rom, offset + 12, 4)};
 	}
 
-	size_t align_up(size_t value, size_t alignment)
-	{
-		return (value + alignment - 1) & ~(alignment - 1);
-	}
-
-	std::string trim(const std::string &value)
-	{
-		size_t begin = 0;
-		while (begin < value.size()
-					 && std::isspace(static_cast<unsigned char>(value[begin])) != 0)
-			++begin;
-		size_t end = value.size();
-		while (end > begin
-					 && std::isspace(static_cast<unsigned char>(value[end - 1])) != 0)
-			--end;
-		return value.substr(begin, end - begin);
-	}
-
-	bool parse_u16_value(const std::string &value, uint16_t &out)
-	{
-		try
-		{
-			size_t pos = 0;
-			unsigned long parsed = std::stoul(value, &pos, 0);
-			if (pos != value.size() || parsed > 0xfffful)
-				return false;
-			out = static_cast<uint16_t>(parsed);
-			return true;
-		}
-		catch (...)
-		{
-			return false;
-		}
-	}
-
-	bool slot_is_valid(size_t rom_size, size_t offset, size_t slot_size)
-	{
-		return offset <= rom_size && slot_size <= (rom_size - offset);
-	}
-
-	bool find_template_layout(const std::vector<uint8_t> &rom, SlotLayout &layout)
-	{
-		if (rom.size() < kTemplateMetaSize)
-			return false;
-
-		const auto *magic = reinterpret_cast<const uint8_t *>(kTemplateMagic);
-		for (size_t i = 0; i + kTemplateMetaSize <= rom.size(); ++i)
-		{
-			if (std::memcmp(rom.data() + static_cast<std::ptrdiff_t>(i), magic, kTemplateMagicSize) != 0)
-				continue;
-
-			SlotLayout candidate{};
-			candidate.seq_offset = read_be32(rom, i + kTemplateMagicSize + 0);
-			candidate.seq_size = read_be32(rom, i + kTemplateMagicSize + 4);
-			candidate.pcm_offset = read_be32(rom, i + kTemplateMagicSize + 8);
-			candidate.pcm_size = read_be32(rom, i + kTemplateMagicSize + 12);
-			candidate.from_marker = true;
-
-			if (!slot_is_valid(rom.size(),
-											 static_cast<size_t>(candidate.seq_offset),
-											 static_cast<size_t>(candidate.seq_size)))
-				continue;
-			if (!slot_is_valid(rom.size(),
-											 static_cast<size_t>(candidate.pcm_offset),
-											 static_cast<size_t>(candidate.pcm_size)))
-				continue;
-
-			layout = candidate;
-			return true;
-		}
-		return false;
-	}
-
-	bool find_runtime_config_offsets(const std::vector<uint8_t> &rom,
-																	 RuntimeConfigOffsets &offsets)
-	{
-		if (rom.size() < kConfigMetaSize)
-			return false;
-
-		const auto *magic = reinterpret_cast<const uint8_t *>(kConfigMagic);
-		for (size_t i = 0; i + kConfigMetaSize <= rom.size(); ++i)
-		{
-			if (std::memcmp(rom.data() + static_cast<std::ptrdiff_t>(i), magic, kConfigMagicSize) != 0)
-				continue;
-
-			RuntimeConfigOffsets candidate{};
-			candidate.bgm_min_offset = read_be32(rom, i + kConfigMagicSize + 0);
-			candidate.bgm_max_offset = read_be32(rom, i + kConfigMagicSize + 4);
-			candidate.se_min_offset = read_be32(rom, i + kConfigMagicSize + 8);
-			candidate.se_max_offset = read_be32(rom, i + kConfigMagicSize + 12);
-
-			const auto valid_word = [&](uint32_t offset) -> bool
-			{
-				return static_cast<size_t>(offset) + 1 < rom.size();
-			};
-			if (!valid_word(candidate.bgm_min_offset) || !valid_word(candidate.bgm_max_offset)
-					|| !valid_word(candidate.se_min_offset) || !valid_word(candidate.se_max_offset))
-				continue;
-
-			offsets = candidate;
-			return true;
-		}
-
-		return false;
-	}
-
-	bool resolve_runtime_config_values(const std::string &asm_header,
-																	 RuntimeConfigValues &values,
-																	 std::string &error)
-	{
-		bool has_bgm_min = false;
-		bool has_bgm_max = false;
-		bool has_se_min = false;
-		bool has_se_max = false;
-		uint16_t bgm_min = 0;
-		uint16_t bgm_max = 0;
-		uint16_t se_min = 0;
-		uint16_t se_max = 0;
-
-		std::istringstream stream(asm_header);
-		std::string line;
-		while (std::getline(stream, line))
-		{
-			auto eq = line.find('=');
-			if (eq == std::string::npos)
-				continue;
-			std::string key = trim(line.substr(0, eq));
-			std::string raw_value = trim(line.substr(eq + 1));
-			uint16_t parsed = 0;
-
-			if (key == "BGM_MIN")
-			{
-				if (!parse_u16_value(raw_value, parsed))
-				{
-					error = "failed to parse BGM_MIN in generated mds header";
-					return false;
-				}
-				bgm_min = parsed;
-				has_bgm_min = true;
-			}
-			else if (key == "BGM_MAX")
-			{
-				if (!parse_u16_value(raw_value, parsed))
-				{
-					error = "failed to parse BGM_MAX in generated mds header";
-					return false;
-				}
-				bgm_max = parsed;
-				has_bgm_max = true;
-			}
-			else if (key == "SE_MIN")
-			{
-				if (!parse_u16_value(raw_value, parsed))
-				{
-					error = "failed to parse SE_MIN in generated mds header";
-					return false;
-				}
-				se_min = parsed;
-				has_se_min = true;
-			}
-			else if (key == "SE_MAX")
-			{
-				if (!parse_u16_value(raw_value, parsed))
-				{
-					error = "failed to parse SE_MAX in generated mds header";
-					return false;
-				}
-				se_max = parsed;
-				has_se_max = true;
-			}
-		}
-
-		if (!has_bgm_max)
-		{
-			if (has_se_min && se_min > 0)
-				bgm_max = static_cast<uint16_t>(se_min - 1);
-			else if (has_se_max)
-				bgm_max = se_max;
-			else
-				bgm_max = 0;
-			has_bgm_max = true;
-		}
-		if (!has_bgm_min)
-		{
-			bgm_min = (bgm_max > 0) ? 1 : 0;
-			has_bgm_min = true;
-		}
-		if (!has_se_min)
-		{
-			uint32_t next = static_cast<uint32_t>(bgm_max) + 1u;
-			se_min = static_cast<uint16_t>(std::min<uint32_t>(next, 0xffffu));
-			has_se_min = true;
-		}
-		if (!has_se_max)
-		{
-			se_max = bgm_max;
-			has_se_max = true;
-		}
-
-		if (!has_bgm_min || !has_bgm_max || !has_se_min || !has_se_max)
-		{
-			error = "missing required BGM/SE constants in generated mds header";
-			return false;
-		}
-
-		values.bgm_min = bgm_min;
-		values.bgm_max = bgm_max;
-		values.se_min = se_min;
-		values.se_max = se_max;
-		return true;
-	}
-
-	bool resolve_slot_layout(const std::vector<uint8_t> &rom,
-													 SlotLayout &layout,
-													 std::string &error)
-	{
-		SlotLayout from_marker{};
-		if (!find_template_layout(rom, from_marker))
-		{
-			error = "template marker CTRMROM0 not found. "
-							"Use a marker-enabled template ROM built from the updated MDSDRV.";
-			return false;
-		}
-
-		layout = from_marker;
-		layout.from_marker = true;
-
-		if (layout.seq_size == 0 || layout.pcm_size == 0)
-		{
-			error = "seq/pcm slot sizes must be greater than zero";
-			return false;
-		}
-		if (!slot_is_valid(rom.size(),
-											 static_cast<size_t>(layout.seq_offset),
-											 static_cast<size_t>(layout.seq_size)))
-		{
-			error = "mdsseq slot is out of ROM range (offset="
-							+ std::to_string(layout.seq_offset)
-							+ ", size=" + std::to_string(layout.seq_size) + ")";
-			return false;
-		}
-		if (!slot_is_valid(rom.size(),
-											 static_cast<size_t>(layout.pcm_offset),
-											 static_cast<size_t>(layout.pcm_size)))
-		{
-			error = "mdspcm slot is out of ROM range (offset="
-							+ std::to_string(layout.pcm_offset)
-							+ ", size=" + std::to_string(layout.pcm_size) + ")";
-			return false;
-		}
-		return true;
-	}
-
-	bool patch_lea_abs_long(std::vector<uint8_t> &rom,
-													size_t search_end,
-													uint16_t opcode,
-													uint32_t old_address,
-													uint32_t new_address,
-													const char *label,
-													std::string &error)
+	//! Points the only `lea address, a2` before `end` at another address.
+	void patch_pcm_address(std::vector<uint8_t> &rom, size_t end, uint32_t from, uint32_t to)
 	{
 		std::vector<size_t> matches;
-		const size_t bounded_end = std::min(search_end, rom.size());
-		for (size_t i = 0; i + 6 <= bounded_end; ++i)
+		for (size_t i = 0; i + 6 <= end; ++i)
 		{
-			uint16_t candidate_opcode =
-					(static_cast<uint16_t>(rom[i]) << 8) | static_cast<uint16_t>(rom[i + 1]);
-			if (candidate_opcode != opcode)
-				continue;
-			if (read_be32(rom, i + 2) == old_address)
+			if (read_be(rom, i, 2) == kLeaAbsoluteLongA2 && read_be(rom, i + 2, 4) == from)
 				matches.push_back(i);
 		}
-
 		if (matches.size() != 1)
-		{
-			error = "failed to locate unique " + std::string(label)
-							+ " absolute address reference in template ROM";
-			return false;
-		}
-
-		write_be32(rom, matches.front() + 2, new_address);
-		return true;
+			throw std::runtime_error("failed to locate unique MDSPCM absolute address reference in template ROM");
+		write_be(rom, matches.front() + 2, 4, to);
 	}
 
-	void append_payload(std::vector<uint8_t> &rom,
-											size_t offset,
-											uint8_t fill_value,
-											const std::vector<uint8_t> &payload)
+	//! The song numbers of a group in the header that MDSDRV_Linker writes. It
+	//! has a line for the first number, one per song and one for the last
+	//! number, so the group ends where a number repeats. The name of that last
+	//! line depends on the names of the songs.
+	std::optional<IdRange> find_group(const std::string &asm_header, const std::string &group)
 	{
-		if (rom.size() < offset)
-			rom.resize(offset, fill_value);
-		const size_t end = offset + payload.size();
-		if (rom.size() < end)
-			rom.resize(end, fill_value);
-		std::copy(payload.begin(),
-							payload.end(),
-							rom.begin() + static_cast<std::ptrdiff_t>(offset));
+		std::istringstream in(asm_header);
+		std::string name, equals;
+		uint16_t id = 0;
+		while (in >> name >> equals >> id)
+		{
+			if (name != group + "_MIN")
+				continue;
+			IdRange range{id, id};
+			in >> name >> equals >> id;
+			while (in >> name >> equals >> id && id != range.max)
+				range.max = id;
+			return range;
+		}
+		return std::nullopt;
 	}
 
-	uint16_t calculate_md_checksum(const std::vector<uint8_t> &rom)
+	uint16_t checksum(const std::vector<uint8_t> &rom)
 	{
-		if (rom.size() <= kChecksumStartOffset)
-			return 0;
+		uint16_t sum = 0;
+		for (size_t i = kHeaderEnd; i < rom.size(); i += 2)
+			sum += read_be(rom, i, 2);
+		return sum;
+	}
 
-		uint32_t sum = 0;
-		size_t i = kChecksumStartOffset;
-		for (; i + 1 < rom.size(); i += 2)
-		{
-			sum += (static_cast<uint16_t>(rom[i]) << 8) | static_cast<uint16_t>(rom[i + 1]);
-		}
-		if (i < rom.size())
-			sum += static_cast<uint16_t>(rom[i]) << 8;
-		return static_cast<uint16_t>(sum & 0xffffu);
+	std::string format_region(const char *name, size_t size, uint32_t start)
+	{
+		const uint32_t end = size > 0 ? static_cast<uint32_t>(start + size - 1) : start;
+		return stringf("  %-8s%8zu bytes  [0x%05x-0x%05x]\n", name, size, start, end);
+	}
+
+	std::string format_ids(const char *name, IdRange ids)
+	{
+		if (ids.max == 0 || ids.min > ids.max)
+			return stringf("%s none", name);
+		return stringf("%s %d..%d", name, ids.min, ids.max);
 	}
 }
 
-RomBuildResult run_rom_build(const RomBuildOptions &options)
+RomSummary build_rom(const std::vector<std::string> &inputs, const std::string &out_path)
 {
-	if (options.template_rom_bytes.empty())
-		return {false, "embedded template ROM is missing"};
-	if (options.output_rom_path.empty())
-		return {false, "output rom path is required"};
+	std::vector<uint8_t> rom(ctrmml_embedded::kTemplateRomData,
+			ctrmml_embedded::kTemplateRomData + ctrmml_embedded::kTemplateRomSize);
+	const auto [seq_offset, seq_slot_size, template_pcm_offset, pcm_slot_size] = read_marker(rom, "CTRMROM0");
+	const auto [bgm_min_offset, bgm_max_offset, se_min_offset, se_max_offset] = read_marker(rom, "CTRMCFG0");
 
-	std::vector<uint8_t> rom = options.template_rom_bytes;
+	const MdslinkOutput linked = link_songs(inputs);
+	RomSummary summary;
+	summary.seq_size = linked.seq_data.size();
+	summary.pcm_size = linked.pcm_data.size();
+	summary.seq_offset = seq_offset;
+	summary.pcm_offset = static_cast<uint32_t>(
+			(seq_offset + summary.seq_size + kPcmAlignment - 1) / kPcmAlignment * kPcmAlignment);
 
-	SlotLayout layout{};
-	std::string layout_error;
-	if (!resolve_slot_layout(rom, layout, layout_error))
-		return {false, layout_error};
+	const auto bgm = find_group(linked.asm_header, "BGM");
+	const auto se = find_group(linked.asm_header, "SE");
+	const uint16_t bgm_max = bgm ? bgm->max : se ? se->min - 1 : 0;
+	summary.bgm = bgm.value_or(IdRange{static_cast<uint16_t>(bgm_max > 0 ? 1 : 0), bgm_max});
+	summary.se = se.value_or(IdRange{static_cast<uint16_t>(bgm_max + 1), bgm_max});
+	write_be(rom, bgm_min_offset, 2, summary.bgm.min);
+	write_be(rom, bgm_max_offset, 2, summary.bgm.max);
+	write_be(rom, se_min_offset, 2, summary.se.min);
+	write_be(rom, se_max_offset, 2, summary.se.max);
+	if (summary.pcm_offset != template_pcm_offset)
+		patch_pcm_address(rom, seq_offset, template_pcm_offset, summary.pcm_offset);
 
-	RuntimeConfigOffsets config_offsets{};
-	if (!find_runtime_config_offsets(rom, config_offsets))
-	{
-		return {false,
-						"template marker CTRMCFG0 not found. "
-						"Use a marker-enabled template ROM built from the updated MDSDRV."};
-	}
-
-	MdslinkOutput linked;
-	try
-	{
-		linked = link_songs(options.inputs);
-	}
-	catch (std::exception &)
-	{
-		return {false, current_exception_text()};
-	}
-
-	RuntimeConfigValues runtime_values{};
-	std::string config_error;
-	if (!resolve_runtime_config_values(linked.asm_header, runtime_values, config_error))
-	{
-		return {false,
-						config_error,
-						0,
-						0,
-						layout.seq_offset,
-						layout.pcm_offset,
-						layout.seq_size,
-						layout.pcm_size,
-						layout.from_marker,
-						0,
-						0,
-						0,
-						0};
-	}
-
-	const auto seq_size = linked.seq_data.size();
-	const auto pcm_size = linked.pcm_data.size();
-
-	const size_t seq_offset = static_cast<size_t>(layout.seq_offset);
-	const size_t seq_end = seq_offset + seq_size;
-	if (seq_end < seq_offset)
-	{
-		return {false,
-						"mdsseq payload range overflowed",
-						seq_size,
-						pcm_size,
-						layout.seq_offset,
-						layout.pcm_offset,
-						layout.seq_size,
-						layout.pcm_size,
-						layout.from_marker,
-						runtime_values.bgm_min,
-						runtime_values.bgm_max,
-						runtime_values.se_min,
-						runtime_values.se_max};
-	}
-
-	const size_t compact_pcm_offset = align_up(seq_end, kPcmAlignment);
-	if (compact_pcm_offset > static_cast<size_t>(std::numeric_limits<uint32_t>::max()))
-	{
-		return {false,
-						"compacted mdspcm offset exceeds 32-bit ROM address range",
-						seq_size,
-						pcm_size,
-						layout.seq_offset,
-						layout.pcm_offset,
-						layout.seq_size,
-						layout.pcm_size,
-						layout.from_marker,
-						runtime_values.bgm_min,
-						runtime_values.bgm_max,
-						runtime_values.se_min,
-						runtime_values.se_max};
-	}
-	if (compact_pcm_offset + pcm_size < compact_pcm_offset)
-	{
-		return {false,
-						"mdspcm payload range overflowed",
-						seq_size,
-						pcm_size,
-						layout.seq_offset,
-						layout.pcm_offset,
-						layout.seq_size,
-						layout.pcm_size,
-						layout.from_marker,
-						runtime_values.bgm_min,
-						runtime_values.bgm_max,
-						runtime_values.se_min,
-						runtime_values.se_max};
-	}
-
-	const uint32_t output_pcm_offset = static_cast<uint32_t>(compact_pcm_offset);
-	if (output_pcm_offset != layout.pcm_offset)
-	{
-		std::string patch_error;
-		if (!patch_lea_abs_long(rom,
-														seq_offset,
-														kLeaAbsLongA2Opcode,
-														layout.pcm_offset,
-														output_pcm_offset,
-														"MDSPCM",
-														patch_error))
-		{
-			return {false,
-							patch_error,
-							seq_size,
-							pcm_size,
-							layout.seq_offset,
-							output_pcm_offset,
-							layout.seq_size,
-							layout.pcm_size,
-							layout.from_marker,
-							runtime_values.bgm_min,
-							runtime_values.bgm_max,
-							runtime_values.se_min,
-							runtime_values.se_max};
-		}
-	}
-
-	write_be16(rom,
-						 static_cast<size_t>(config_offsets.bgm_min_offset),
-						 runtime_values.bgm_min);
-	write_be16(rom,
-						 static_cast<size_t>(config_offsets.bgm_max_offset),
-						 runtime_values.bgm_max);
-	write_be16(rom,
-						 static_cast<size_t>(config_offsets.se_min_offset),
-						 runtime_values.se_min);
-	write_be16(rom,
-						 static_cast<size_t>(config_offsets.se_max_offset),
-						 runtime_values.se_max);
-
-	std::vector<uint8_t> compact_rom(rom.begin(),
-																	 rom.begin() + static_cast<std::ptrdiff_t>(seq_offset));
-	append_payload(compact_rom, seq_offset, options.fill_value, linked.seq_data);
-	append_payload(compact_rom,
-								 static_cast<size_t>(output_pcm_offset),
-								 options.fill_value,
-								 linked.pcm_data);
-	if (compact_rom.size() & 1u)
-		compact_rom.push_back(options.fill_value);
-	rom = std::move(compact_rom);
-
-	if (rom.size() < (kHeaderRomEndOffset + 4))
-	{
-		return {false,
-						"template rom is too small to contain Mega Drive ROM end header field",
-						seq_size,
-						pcm_size,
-						layout.seq_offset,
-						output_pcm_offset,
-						layout.seq_size,
-						layout.pcm_size,
-						layout.from_marker,
-						runtime_values.bgm_min,
-						runtime_values.bgm_max,
-						runtime_values.se_min,
-						runtime_values.se_max};
-	}
-	write_be32(rom, kHeaderRomEndOffset, static_cast<uint32_t>(rom.size() - 1));
-
+	rom.resize(seq_offset);
+	rom.insert(rom.end(), linked.seq_data.begin(), linked.seq_data.end());
+	rom.resize(summary.pcm_offset);
+	rom.insert(rom.end(), linked.pcm_data.begin(), linked.pcm_data.end());
+	rom.resize(rom.size() + rom.size() % 2);
 	if (rom.size() > kMaxRomSize)
-	{
-		return {false,
-						"output ROM exceeds maximum size (" + std::to_string(rom.size()) + " > "
-								+ std::to_string(kMaxRomSize) + ")",
-						seq_size,
-						pcm_size,
-						layout.seq_offset,
-						output_pcm_offset,
-						layout.seq_size,
-						layout.pcm_size,
-						layout.from_marker,
-						runtime_values.bgm_min,
-						runtime_values.bgm_max,
-						runtime_values.se_min,
-						runtime_values.se_max};
-	}
+		throw std::runtime_error("output ROM exceeds maximum size (" + std::to_string(rom.size()) + " > "
+				+ std::to_string(kMaxRomSize) + ")");
+	write_be(rom, kHeaderRomEnd, 4, static_cast<uint32_t>(rom.size() - 1));
+	write_be(rom, kHeaderChecksum, 2, checksum(rom));
 
-	if (options.update_checksum)
-	{
-		if (rom.size() < (kHeaderChecksumOffset + 2))
-		{
-			return {false,
-							"template rom is too small to contain checksum field",
-							seq_size,
-							pcm_size,
-							layout.seq_offset,
-							output_pcm_offset,
-							layout.seq_size,
-							layout.pcm_size,
-							layout.from_marker,
-							runtime_values.bgm_min,
-							runtime_values.bgm_max,
-							runtime_values.se_min,
-							runtime_values.se_max};
-		}
-		uint16_t checksum = calculate_md_checksum(rom);
-		rom[kHeaderChecksumOffset] = static_cast<uint8_t>((checksum >> 8) & 0xffu);
-		rom[kHeaderChecksumOffset + 1] = static_cast<uint8_t>(checksum & 0xffu);
-	}
-
-	try
-	{
-		write_binary_file(options.output_rom_path, rom);
-	}
-	catch (std::exception &)
-	{
-		return {false, current_exception_text()};
-	}
-
-	return {true,
-					"",
-					seq_size,
-					pcm_size,
-					layout.seq_offset,
-					output_pcm_offset,
-					layout.seq_size,
-					layout.pcm_size,
-					layout.from_marker,
-					runtime_values.bgm_min,
-					runtime_values.bgm_max,
-					runtime_values.se_min,
-					runtime_values.se_max};
+	write_binary_file(out_path, rom);
+	summary.rom_size = rom.size();
+	return summary;
 }
 
-std::string format_rom_build_summary(const RomBuildResult &r, size_t rom_file_size)
+std::string format_rom_summary(const RomSummary &summary)
 {
-	auto format_hex = [](uint32_t v) -> std::string
-	{
-		std::ostringstream s;
-		s << "0x" << std::hex << std::setfill('0') << std::setw(5) << v;
-		return s.str();
-	};
-	auto format_region = [&](const char *label, size_t size, uint32_t start) -> std::string
-	{
-		std::ostringstream s;
-		s << "  " << std::left << std::setw(8) << label
-			<< std::right << std::setw(8) << size << " bytes  "
-			<< "[" << format_hex(start) << "-"
-			<< format_hex(size > 0 ? static_cast<uint32_t>(start + size - 1) : start) << "]";
-		return s.str();
-	};
-	auto format_id_range = [](const char *label, uint16_t min, uint16_t max) -> std::string
-	{
-		std::ostringstream s;
-		s << label << ' ';
-		if (min == 0 && max == 0)
-			s << "none";
-		else if (min > max)
-			s << "none";
-		else
-			s << min << ".." << max;
-		return s.str();
-	};
-
-	std::ostringstream os;
-	if (rom_file_size > 0)
-	{
-		double usage_pct =
-				100.0 * static_cast<double>(rom_file_size) / static_cast<double>(kMaxRomSize);
-		os << "rom      "
-			 << std::right << std::setw(8) << rom_file_size << " / "
-			 << kMaxRomSize << " bytes ("
-			 << std::fixed << std::setprecision(2) << usage_pct << "%)\n";
-	}
-	os << format_region("driver", static_cast<size_t>(r.seq_offset), 0) << "\n";
-	os << format_region("seq", r.seq_size, r.seq_offset) << "\n";
-	os << format_region("pcm", r.pcm_size, r.pcm_offset) << "\n";
-	os << "  ids     "
-		 << format_id_range("BGM", r.bgm_min, r.bgm_max) << ", "
-		 << format_id_range("SE", r.se_min, r.se_max);
-	return os.str();
+	const double percent = 100.0 * static_cast<double>(summary.rom_size) / static_cast<double>(kMaxRomSize);
+	return stringf("rom      %8zu / %zu bytes (%.2f%%)\n", summary.rom_size, kMaxRomSize, percent)
+			+ format_region("driver", summary.seq_offset, 0)
+			+ format_region("seq", summary.seq_size, summary.seq_offset)
+			+ format_region("pcm", summary.pcm_size, summary.pcm_offset)
+			+ "  ids     " + format_ids("BGM", summary.bgm) + ", " + format_ids("SE", summary.se);
 }
