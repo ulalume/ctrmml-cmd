@@ -97,7 +97,6 @@ private:
 	void poke32(uint32_t offset, uint32_t data) override;
 	void poke16(uint32_t offset, uint16_t data) override;
 	void poke8(uint32_t offset, uint8_t data) override;
-	void set_loop() override;
 	void stop() override;
 	void datablock(
 			uint8_t dbtype,
