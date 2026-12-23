@@ -80,9 +80,9 @@ set(CTRMML_CMD_PLAYBACK_SOURCES
 
 set(CTRMML_CMD_CORE_SOURCES
   src/binary_file.cpp
-  src/check_channel_events.cpp
-  src/check_note_range.cpp
-  src/check_supplemental.cpp
+  src/check.cpp
+  src/check_instruments.cpp
+  src/check_tracks.cpp
   src/cursor_instrument.cpp
   src/highlight_tracker.cpp
   src/json_writer.cpp
@@ -90,8 +90,7 @@ set(CTRMML_CMD_CORE_SOURCES
   src/mdslink_tool.cpp
   src/rom_builder.cpp
   "${CTRMML_TEMPLATE_SRC}"
-  src/song_export.cpp
-  src/ctrmml_cmd.cpp)
+  src/song_export.cpp)
 
 # Keep the C sources in their own STATIC library so the project-wide
 # CMAKE_CXX_STANDARD does not leak C++ flags onto C compilations. MSBuild
