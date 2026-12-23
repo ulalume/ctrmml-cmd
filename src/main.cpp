@@ -15,7 +15,6 @@
 #include "play_command.h"
 #include "rom_builder.h"
 #include "song_export.h"
-#include "template_rom_data.h"
 
 namespace
 {
@@ -98,30 +97,22 @@ namespace
 
 	int run_quickrom(const CliArgs &args)
 	{
-		RomBuildOptions options;
-		options.inputs = parse_options(args, {text_option({"--out"}, options.output_rom_path)});
-		for (const std::string &input : options.inputs)
+		std::string out_path;
+		const CliArgs inputs = parse_options(args, {text_option({"--out"}, out_path)});
+		for (const std::string &input : inputs)
 		{
 			if (!input.empty() && input[0] == '-')
 				throw std::runtime_error("unknown option: " + input);
 		}
-		if (options.inputs.empty())
+		if (inputs.empty())
 			throw UsageError();
-		if (options.output_rom_path.empty())
+		if (out_path.empty())
 		{
-			const std::string stem = std::filesystem::path(options.inputs.front()).stem().string();
-			options.output_rom_path =
-					(std::filesystem::current_path() / ((stem.empty() ? "song" : stem) + ".bin")).string();
+			const std::string stem = std::filesystem::path(inputs.front()).stem().string();
+			out_path = (std::filesystem::current_path() / ((stem.empty() ? "song" : stem) + ".bin")).string();
 		}
-		options.template_rom_bytes.assign(
-				ctrmml_embedded::kTemplateRomData,
-				ctrmml_embedded::kTemplateRomData + ctrmml_embedded::kTemplateRomSize);
-
-		const auto result = run_rom_build(options);
-		if (!result.ok)
-			throw std::runtime_error(result.error);
-		std::cout << "wrote " << options.output_rom_path << "\n"
-							<< format_rom_build_summary(result, std::filesystem::file_size(options.output_rom_path)) << "\n";
+		const RomSummary summary = build_rom(inputs, out_path);
+		std::cout << "wrote " << out_path << "\n" << format_rom_summary(summary) << "\n";
 		return 0;
 	}
 

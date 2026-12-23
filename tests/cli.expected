@@ -154,6 +154,28 @@ rom         67936 / 4194304 bytes (1.62%)
   pcm         2400 bytes  [0x10000-0x1095f]
   ids     BGM 1..2, SE 3..3
 wrote out.bin: cksum 2388400608 67936
+$ ctrmml-cmd quickrom --out out.bin channel_pan_clear.mml max.mml song_blob_fm_psg.mml group_se.mml
+[1/4] channel_pan_clear.mml
+[2/4] max.mml
+replace seq+0008 with 0000 (Envelope)
+[3/4] song_blob_fm_psg.mml
+replace seq+0014 with 0001 (Envelope)
+replace seq+0016 with 0002 (Envelope)
+replace seq+001a with 0003 (Envelope)
+replace seq+0018 with 0004 (Envelope)
+[4/4] group_se.mml
+replace seq+0008 with 0000 (Envelope)
+put seq 01 (BGM.channel_pan_clear) at 0060
+put seq 02 (BGM.max) at 006c
+put seq 03 (BGM.song_blob_fm_psg) at 007e
+put seq 04 (SE.group_se) at 00ea
+wrote out.bin
+rom         65536 / 4194304 bytes (1.56%)
+  driver     32768 bytes  [0x00000-0x07fff]
+  seq          260 bytes  [0x08000-0x08103]
+  pcm            0 bytes  [0x10000-0x10000]
+  ids     BGM 1..3, SE 4..4
+wrote out.bin: cksum 2255665233 65536
 $ ctrmml-cmd quickrom --out out.bin group_se.mml
 [1/1] group_se.mml
 replace seq+0008 with 0000 (Envelope)
