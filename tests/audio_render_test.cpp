@@ -268,6 +268,24 @@ namespace
 		return ok;
 	}
 
+	bool test_preview_psg_envelope_rate()
+	{
+		// Full volume for 30 frames, half a second.
+		const std::vector<uint8_t> env = {0xf0, 0xf0, 0x00};
+		PreviewSynth preview;
+		preview.init(kSampleRate);
+		preview.load_psg(env.data(), static_cast<int>(env.size()));
+		preview.set_mode(1);
+		preview.note_on(60, 100);
+		preview_span(preview, kSampleRate * 45 / 100);
+		bool ok = check(preview_span(preview, kSampleRate / 100) > 0,
+				"a PSG preview envelope of 30 frames should last half a second");
+		preview_span(preview, kSampleRate / 10);
+		ok &= check(preview_span(preview, kSampleRate / 100) == 0,
+				"a PSG preview envelope of 30 frames should end after half a second");
+		return ok;
+	}
+
 	bool test_preview_psg_volume()
 	{
 		PreviewSynth preview;
@@ -289,5 +307,6 @@ int main()
 	ok &= test_device_lowpass();
 	ok &= test_preview_psg_volume();
 	ok &= test_preview_psg_envelope_end();
+	ok &= test_preview_psg_envelope_rate();
 	return ok ? 0 : 1;
 }

@@ -42,13 +42,16 @@ static const int32_t SILENCE_SPAN = 256;
 // the loop runs until the next key off; a preview note has none to wait for.
 static const uint8_t PSG_RELEASE_LOOPS = 4;
 
+// The driver steps PSG envelopes once per frame, at any tempo.
+static const uint32_t PSG_ENVELOPE_RATE = 60;
+
 PreviewSynth::PreviewSynth()
 	: initialized(false), mode(0), mono(false), fm_key_on_pending(false),
 	  fm_instrument_loaded(false), fm_transpose(0), fm_op_mask(0x0f),
 	  ym2612_chip_type(Ym2612ChipType::Ym2612),
 	  lowpass_enabled(true), lowpass_cutoff(LowPassFilter::kDefaultCutoffHz),
 	  psg_envelope_loaded(false),
-	  sample_rate(44100), psg_tick_counter(0), psg_tick_period(459),
+	  sample_rate(44100), psg_tick_counter(0), psg_tick_period(735),
 	  age_counter(0), silent_counter(0)
 {
 	std::memset(fm_voices, 0, sizeof(fm_voices));
@@ -68,8 +71,7 @@ void PreviewSynth::init(uint32_t rate)
 	deinit();
 
 	sample_rate = rate;
-	// MDSDRV tick rate = BPM * PPQN / 60. Default: 120 * 48 / 60 = 96 Hz.
-	psg_tick_period = rate * 60 / (120 * 48);
+	psg_tick_period = rate / PSG_ENVELOPE_RATE;
 	psg_tick_counter = 0;
 	age_counter = 0;
 	silent_counter = rate / 2; // start idle
