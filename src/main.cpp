@@ -734,20 +734,14 @@ int main(int argc, char **argv)
 		output.stop();
 		if (follow && !renderer.last_error().empty())
 			emit_playback_error(renderer.last_error());
-		if (reader.joinable())
-		{
-			// Unblock the reader's `std::cin.read` so we can join cleanly
-			// before the stack frame goes away. Detaching here would let
-			// the thread outlive its captured locals (`pending_*`) and
-			// the underlying mutex — a real use-after-free on shutdown.
-#if defined(_WIN32)
-			std::freopen("nul", "r", stdin);
-#else
-			std::freopen("/dev/null", "r", stdin);
-#endif
-			reader.join();
-		}
 		clear_pid();
+		if (hot_reload)
+		{
+			// The reader may be blocked in a read that nothing but the end of the
+			// process interrupts, holding the lock of stdin.
+			std::cout.flush();
+			std::_Exit(0);
+		}
 		return 0;
 	}
 
