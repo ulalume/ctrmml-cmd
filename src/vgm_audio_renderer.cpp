@@ -395,34 +395,20 @@ void VgmAudioRenderer::poke32(uint32_t offset, uint32_t data)
 		ym2612.set_rate(sample_rate);
 		break;
 	default:
-		if (log_messages)
-			printf("EmuPlayerWeb poke %02x = %08x\n", offset, data);
 		break;
 	}
 }
 
-void VgmAudioRenderer::poke16(uint32_t offset, uint16_t data)
+void VgmAudioRenderer::poke16(uint32_t, uint16_t)
 {
-	if (log_messages)
-		printf("EmuPlayerWeb poke %02x = %04x\n", offset, data);
 }
 
-void VgmAudioRenderer::poke8(uint32_t offset, uint8_t data)
+void VgmAudioRenderer::poke8(uint32_t, uint8_t)
 {
-	if (log_messages)
-		printf("EmuPlayerWeb poke %02x = %02x\n", offset, data);
-}
-
-void VgmAudioRenderer::set_loop()
-{
-	if (log_messages)
-		printf("EmuPlayerWeb set loop\n");
 }
 
 void VgmAudioRenderer::stop()
 {
-	if (log_messages)
-		printf("EmuPlayerWeb stop\n");
 	finished = true;
 }
 

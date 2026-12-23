@@ -1,674 +1,208 @@
-#include <atomic>
-#include <chrono>
-#include <cctype>
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
+#include <algorithm>
+#include <exception>
 #include <filesystem>
-#include <fstream>
 #include <iostream>
-#include <mutex>
-#include <optional>
-#include <sstream>
 #include <string>
-#include <system_error>
-#include <thread>
 #include <vector>
 
-#include "audio_output.h"
+#include "cli_options.h"
 #include "ctrmml_cmd.h"
 #include "exception_text.h"
 #include "highlight_tracker.h"
 #include "json_writer.h"
 #include "mdslink_tool.h"
 #include "mml_compile.h"
+#include "play_command.h"
 #include "rom_builder.h"
 #include "song_export.h"
 #include "template_rom_data.h"
-#include "vgm_audio_renderer.h"
-
-#if defined(_WIN32)
-#include <windows.h>
-#else
-#include <signal.h>
-#include <unistd.h>
-#endif
 
 namespace
 {
-	std::atomic<bool> g_stop_requested(false);
-
-	std::filesystem::path pid_path()
+	// Options of the commands that take a file in any place.
+	CliInput parse_input(const CliArgs &args, std::vector<CliOption> options)
 	{
-		return std::filesystem::temp_directory_path() / "ctrmml-cmd.pid";
+		CliInput input;
+		options.push_back(flag_option({"--stdin", "-"}, input.from_stdin));
+		options.push_back(text_option({"--path"}, input.display_path));
+		const CliArgs rest = parse_options(args, options);
+		if (!rest.empty())
+			input.file = rest.front();
+		return input;
 	}
 
-	void write_pid()
+	int run_check(const CliArgs &args)
 	{
-		std::ofstream out(pid_path());
-		if (!out)
-			return;
-#if defined(_WIN32)
-		out << GetCurrentProcessId();
-#else
-		out << getpid();
-#endif
-	}
-
-	void clear_pid()
-	{
-		std::error_code ec;
-		std::filesystem::remove(pid_path(), ec);
-	}
-
-	// --------------------------------------------------------------------
-	// Hot-reload framing
-	//
-	// In `--hot-reload` mode the LSP keeps stdin open and writes a stream
-	// of length-prefixed updates so playback can be relinked mid-song
-	// without restarting the chip emulation.
-	//
-	//   Frame layout: `UPDATE <bytes>\n<MML body of <bytes> bytes>`
-	//                 (optional trailing newline is ignored)
-	//   Sentinel:     `END\n`           — caller has no more updates
-	//
-	// Both writer and reader treat the body as raw bytes so MML containing
-	// arbitrary whitespace, comments, and embedded `\n` is safe.
-	enum class FrameOutcome { Update, End, Error };
-
-	FrameOutcome read_framed_update(std::istream &in, std::string &out_mml)
-	{
-		out_mml.clear();
-		std::string header;
-		if (!std::getline(in, header))
-			return FrameOutcome::End;
-		if (!header.empty() && header.back() == '\r')
-			header.pop_back();
-		if (header == "END")
-			return FrameOutcome::End;
-		const std::string prefix = "UPDATE ";
-		if (header.rfind(prefix, 0) != 0)
-		{
-			std::cerr << "hot-reload: expected `UPDATE <bytes>`, got `" << header << "`\n";
-			return FrameOutcome::Error;
-		}
-		std::size_t bytes = 0;
-		try
-		{
-			bytes = static_cast<std::size_t>(std::stoul(header.substr(prefix.size())));
-		}
-		catch (...)
-		{
-			std::cerr << "hot-reload: bad byte count in `" << header << "`\n";
-			return FrameOutcome::Error;
-		}
-		out_mml.resize(bytes);
-		if (bytes > 0)
-		{
-			in.read(&out_mml[0], static_cast<std::streamsize>(bytes));
-			if (static_cast<std::size_t>(in.gcount()) != bytes)
-			{
-				std::cerr << "hot-reload: stdin closed mid-frame (expected " << bytes
-								<< " bytes, got " << in.gcount() << ")\n";
-				return FrameOutcome::Error;
-			}
-		}
-		// Tolerate (but don't require) a trailing `\n`; ym2612_convert and the
-		// LSP both emit one for readability.
-		if (in.peek() == '\n')
-			in.get();
-		return FrameOutcome::Update;
-	}
-
-	std::string read_stdin()
-	{
-		std::ostringstream buffer;
-		buffer << std::cin.rdbuf();
-		return buffer.str();
-	}
-
-	//! MML from stdin, which belongs to `display_path` if that is not empty.
-	MmlSource stdin_source(const std::string &text, const std::string &display_path)
-	{
-		if (display_path.empty())
-			return {text, std::filesystem::current_path().string(), "<stdin>"};
-		const std::filesystem::path path = std::filesystem::absolute(display_path);
-		return {text, path.parent_path().string(), path.string()};
-	}
-
-	bool parse_uint(const std::string &value, uint32_t &out)
-	{
-		try
-		{
-			out = static_cast<uint32_t>(std::stoul(value));
-			return true;
-		}
-		catch (...)
-		{
-			return false;
-		}
-	}
-
-	bool parse_line_col(const std::string &value, uint32_t &line, uint32_t &col)
-	{
-		auto pos = value.find(':');
-		return pos != std::string::npos && parse_uint(value.substr(0, pos), line)
-				&& parse_uint(value.substr(pos + 1), col);
-	}
-
-	bool parse_chip_type(const std::string &value, Ym2612ChipType &chip_type)
-	{
-		if (value == "ym2612")
-		{
-			chip_type = Ym2612ChipType::Ym2612;
-			return true;
-		}
-		if (value == "ym3438")
-		{
-			chip_type = Ym2612ChipType::Ym3438;
-			return true;
-		}
-		return false;
-	}
-
-	void print_usage()
-	{
-		std::cerr << "Usage:\n"
-							<< "  ctrmml-cmd play <file> [--start line:col] [--follow] [--chip-type ym2612|ym3438]\n"
-							<< "  ctrmml-cmd play --stdin --path <path> [--follow] [--hot-reload]\n"
-							<< "  ctrmml-cmd stop\n"
-							<< "  ctrmml-cmd check [--json] <file>\n"
-							<< "  ctrmml-cmd find-cursor-tick [--stdin --path <path>] [--line N --col M] <file>\n"
-							<< "  ctrmml-cmd mdslink [options] <input files...>\n"
-							<< "  ctrmml-cmd quickrom [--out rom.bin] <input files...>\n"
-							<< "  ctrmml-cmd export <file> --vgm|--wav [--out path] [--chip-type ym2612|ym3438]\n";
-	}
-
-#if !defined(_WIN32)
-	void handle_signal(int)
-	{
-		g_stop_requested.store(true);
-	}
-#endif
-
-	bool stop_running_process()
-	{
-		std::ifstream in(pid_path());
-		if (!in)
-			return false;
-		long long pid = 0;
-		in >> pid;
-		if (!pid)
-			return false;
-
-#if defined(_WIN32)
-		HANDLE h = OpenProcess(PROCESS_TERMINATE, FALSE, static_cast<DWORD>(pid));
-		if (!h)
-			return false;
-		BOOL ok = TerminateProcess(h, 0);
-		CloseHandle(h);
-		return ok != 0;
-#else
-		return kill(static_cast<pid_t>(pid), SIGTERM) == 0;
-#endif
-	}
-
-	void emit_highlight(uint32_t ticks, const std::vector<HighlightPosition> &positions)
-	{
-		JsonWriter json;
-		json.begin_object().field("type", "highlight").field("ticks", ticks).begin_array("positions");
-		for (const auto &position : positions)
-			json.begin_object().field("line", position.line).field("col", position.col).end_object();
-		std::cout << json.end_array().end_object().str() << std::endl;
-	}
-
-	void emit_playback_error(const std::string &message)
-	{
-		JsonWriter json;
-		json.begin_object().field("type", "playback_error").field("message", message).end_object();
-		std::cout << json.str() << std::endl;
-	}
-}
-
-static int run(int argc, char **argv)
-{
-	if (argc < 2)
-	{
-		print_usage();
-		return 1;
-	}
-
-	std::string cmd = argv[1];
-	if (cmd == "stop")
-	{
-		if (!stop_running_process())
-		{
-			std::cerr << "no running process\n";
-			return 1;
-		}
-		return 0;
-	}
-
-	if (argc < 3)
-	{
-		print_usage();
-		return 1;
-	}
-
-	std::string file = argv[2];
-
-	if (cmd == "check")
-	{
-		bool use_stdin = false;
-		bool json_output = false;
-		std::string display_path;
-		std::string target_file;
-		for (int i = 2; i < argc; ++i)
-		{
-			std::string arg = argv[i];
-			if (arg == "--path" && i + 1 < argc)
-				display_path = argv[++i];
-			else if (arg == "--json")
-				json_output = true;
-			else if (arg == "--stdin" || arg == "-")
-				use_stdin = true;
-			else if (target_file.empty())
-				target_file = arg;
-		}
-		if (!use_stdin && target_file.empty())
-		{
-			print_usage();
-			return 1;
-		}
-		const MmlSource source = use_stdin ? stdin_source(read_stdin(), display_path) : mml_file(target_file);
-		const std::string path = use_stdin ? source.name : std::filesystem::absolute(target_file).string();
+		bool json = false;
+		const CliInput input = parse_input(args, {flag_option({"--json"}, json)});
+		if (!input.from_stdin && input.file.empty())
+			throw UsageError();
+		const MmlSource source = input.read();
+		const std::string path = input.from_stdin ? source.name : std::filesystem::absolute(input.file).string();
 		const auto report = ctrmml_cmd::check(source, path);
-		if (json_output)
+		if (json)
 			std::cout << ctrmml_cmd::check_report_json(report) << std::endl;
 		else if (!report.ok())
 			std::cerr << ctrmml_cmd::format_message(report.errors.front()) << std::endl;
 		return report.ok() ? 0 : 1;
 	}
 
-	if (cmd == "find-cursor-tick")
+	CliOption uint_option(const std::string &name, uint32_t &out)
 	{
-		// Compile the source then report the cursor's playback tick at
-		// (line, col), plus the song's PPQN. Output is always JSON:
-		//   {"cursor_tick": <int>, "ppqn": <uint>}
-		// or
-		//   {"error": "<message>"}
-		// The cursor_tick value is -1 when find_cursor_tick can't map
-		// the position to any compiled event (e.g. cursor in a comment
-		// or outside any track).
-		//
-		// Line and column are 0-based, matching the WASM API
-		// (ctrmml_cmd_wasm_find_cursor_tick).
-		bool use_stdin = false;
-		std::string display_path;
-		std::string target_file;
+		return {{name}, 1, [&out](const std::string *values) {
+			if (!parse_uint(values[0], out))
+				throw UsageError();
+		}};
+	}
+
+	// The line and the column are 0-based, as in ctrmml_cmd_wasm_find_cursor_tick().
+	int run_find_cursor_tick(const CliArgs &args)
+	{
 		uint32_t line = 0;
 		uint32_t col = 0;
-		for (int i = 2; i < argc; ++i)
-		{
-			std::string arg = argv[i];
-			if (arg == "--path" && i + 1 < argc)
-				display_path = argv[++i];
-			else if (arg == "--stdin" || arg == "-")
-				use_stdin = true;
-			else if ((arg == "--line" || arg == "--col") && i + 1 < argc)
-			{
-				if (!parse_uint(argv[++i], arg == "--line" ? line : col))
-				{
-					print_usage();
-					return 1;
-				}
-			}
-			else if (target_file.empty())
-				target_file = arg;
-		}
-		if (!use_stdin && target_file.empty())
-		{
-			std::cout << R"({"error":"no input file"})" << std::endl;
-			return 1;
-		}
-
+		const CliInput input = parse_input(args, {uint_option("--line", line), uint_option("--col", col)});
+		JsonWriter json;
+		int exit_code = 0;
 		try
 		{
-			const CompiledSong compiled = compile_mml(use_stdin ? stdin_source(read_stdin(), display_path) : mml_file(target_file));
-			JsonWriter json;
+			if (!input.from_stdin && input.file.empty())
+				throw std::runtime_error("no input file");
+			const CompiledSong compiled = compile_mml(input.read());
 			json.begin_object()
 					.field("cursor_tick", find_cursor_tick(*compiled.song, compiled.lines, line, col))
-					.field("ppqn", compiled.song->get_ppqn())
-					.end_object();
-			std::cout << json.str() << std::endl;
-			return 0;
+					.field("ppqn", compiled.song->get_ppqn());
 		}
 		catch (std::exception &e)
 		{
-			std::cout << JsonWriter().begin_object().field("error", e.what()).end_object().str() << std::endl;
-			return 1;
+			json.begin_object().field("error", e.what());
+			exit_code = 1;
 		}
+		std::cout << json.end_object().str() << std::endl;
+		return exit_code;
 	}
 
-	if (cmd == "mdslink")
+	int run_mdslink(const CliArgs &args)
 	{
-		std::vector<std::string> inputs;
 		MdslinkPaths paths;
-		for (int i = 2; i < argc; ++i)
-		{
-			std::string arg = argv[i];
-			if ((arg == "-o" || arg == "--output") && i + 2 < argc)
-			{
-				paths.seq = argv[++i];
-				paths.pcm = argv[++i];
-			}
-			else if ((arg == "-h" || arg == "--c-header") && i + 1 < argc)
-			{
-				paths.c_header = argv[++i];
-			}
-			else if ((arg == "-i" || arg == "--asm-header") && i + 1 < argc)
-			{
-				paths.asm_header = argv[++i];
-			}
-			else
-			{
-				inputs.push_back(arg);
-			}
-		}
-
+		const CliArgs inputs = parse_options(args, {
+				{{"-o", "--output"}, 2, [&](const std::string *values) {
+					paths.seq = values[0];
+					paths.pcm = values[1];
+				}},
+				text_option({"-h", "--c-header"}, paths.c_header),
+				text_option({"-i", "--asm-header"}, paths.asm_header),
+		});
 		write_mdslink_output(link_songs(inputs), paths);
 		return 0;
 	}
 
-	if (cmd == "quickrom")
+	int run_quickrom(const CliArgs &args)
 	{
 		RomBuildOptions options;
+		options.inputs = parse_options(args, {text_option({"--out"}, options.output_rom_path)});
+		for (const std::string &input : options.inputs)
+		{
+			if (!input.empty() && input[0] == '-')
+				throw std::runtime_error("unknown option: " + input);
+		}
+		if (options.inputs.empty())
+			throw UsageError();
+		if (options.output_rom_path.empty())
+		{
+			const std::string stem = std::filesystem::path(options.inputs.front()).stem().string();
+			options.output_rom_path =
+					(std::filesystem::current_path() / ((stem.empty() ? "song" : stem) + ".bin")).string();
+		}
 		options.template_rom_bytes.assign(
 				ctrmml_embedded::kTemplateRomData,
 				ctrmml_embedded::kTemplateRomData + ctrmml_embedded::kTemplateRomSize);
 
-		for (int i = 2; i < argc; ++i)
-		{
-			std::string arg = argv[i];
-			if (arg == "--out" && i + 1 < argc)
-			{
-				options.output_rom_path = argv[++i];
-			}
-			else if (!arg.empty() && arg[0] == '-')
-			{
-				std::cerr << "unknown option: " << arg << "\n";
-				return 1;
-			}
-			else
-			{
-				options.inputs.push_back(arg);
-			}
-		}
-
-		if (options.inputs.empty())
-		{
-			print_usage();
-			return 1;
-		}
-
-		if (options.output_rom_path.empty())
-		{
-			auto input_path = std::filesystem::path(options.inputs.front());
-			auto stem = input_path.stem().string();
-			if (stem.empty())
-				stem = "song";
-			options.output_rom_path =
-					(std::filesystem::current_path() / (stem + ".bin")).string();
-		}
-
-		auto result = run_rom_build(options);
+		const auto result = run_rom_build(options);
 		if (!result.ok)
-		{
-			std::cerr << result.error << std::endl;
-			return 1;
-		}
-
-		std::cout << "wrote " << options.output_rom_path << "\n";
-
-		std::error_code file_size_error;
-		const auto rom_size = std::filesystem::file_size(options.output_rom_path, file_size_error);
-		std::cout << format_rom_build_summary(result, file_size_error ? 0 : rom_size) << "\n";
+			throw std::runtime_error(result.error);
+		std::cout << "wrote " << options.output_rom_path << "\n"
+							<< format_rom_build_summary(result, std::filesystem::file_size(options.output_rom_path)) << "\n";
 		return 0;
 	}
 
-	if (cmd == "export")
+	int run_export(const CliArgs &args)
 	{
+		CliInput input = CliInput::from_first_argument(args.front());
 		std::string out_path;
-		bool want_vgm = false;
-		bool want_wav = false;
-		bool use_stdin = (file == "--stdin" || file == "-");
-		std::string display_path;
+		bool wav = false;
+		bool vgm = false; // the default
 		Ym2612ChipType chip_type = Ym2612ChipType::Ym2612;
-		for (int i = 3; i < argc; ++i)
-		{
-			std::string arg = argv[i];
-			if (arg == "--vgm")
-				want_vgm = true;
-			else if (arg == "--wav")
-				want_wav = true;
-			else if (arg == "--out" && i + 1 < argc)
-				out_path = argv[++i];
-			else if (arg == "--path" && i + 1 < argc)
-				display_path = argv[++i];
-			else if (arg == "--chip-type" && i + 1 < argc)
-			{
-				if (!parse_chip_type(argv[++i], chip_type))
-				{
-					std::cerr << "invalid chip type (expected ym2612 or ym3438)\n";
-					return 1;
-				}
-			}
-		}
-
-		std::filesystem::path path_for_out = use_stdin && !display_path.empty()
-																						 ? std::filesystem::absolute(display_path)
-																						 : std::filesystem::path(file);
+		parse_options({args.begin() + 1, args.end()}, {
+				flag_option({"--vgm"}, vgm),
+				flag_option({"--wav"}, wav),
+				text_option({"--out"}, out_path),
+				text_option({"--path"}, input.display_path),
+				chip_type_option(chip_type),
+		});
 		if (out_path.empty())
-			out_path = path_for_out.replace_extension(want_wav ? ".wav" : ".vgm").string();
-
-		const MmlSource source = use_stdin ? stdin_source(read_stdin(), display_path) : mml_file(file);
-		if (want_wav)
-			export_wav(source, out_path, chip_type);
+		{
+			std::filesystem::path path = input.from_stdin && !input.display_path.empty()
+					? std::filesystem::absolute(input.display_path)
+					: std::filesystem::path(input.file);
+			out_path = path.replace_extension(wav ? ".wav" : ".vgm").string();
+		}
+		if (wav)
+			export_wav(input.read(), out_path, chip_type);
 		else
-			export_vgm(source, out_path);
+			export_vgm(input.read(), out_path);
 		return 0;
 	}
 
-	if (cmd == "play")
+	struct Command
 	{
-		uint32_t start_line = 0;
-		uint32_t start_col = 0;
-		bool has_start = false;
-		bool follow = false;
-		bool hot_reload = false;
-		bool use_stdin = (file == "--stdin" || file == "-");
-		std::string display_path;
-		Ym2612ChipType chip_type = Ym2612ChipType::Ym2612;
-		for (int i = 3; i < argc; ++i)
+		std::string name;
+		std::vector<const char *> usage;
+		int (*run)(const CliArgs &args);
+	};
+
+	const std::vector<Command> kCommands = {
+			{"play",
+					{"<file> [--start line:col] [--follow] [--chip-type ym2612|ym3438]",
+							"--stdin --path <path> [--follow] [--hot-reload]"},
+					run_play},
+			{"stop", {""}, run_stop},
+			{"check", {"[--json] <file>"}, run_check},
+			{"find-cursor-tick", {"[--stdin --path <path>] [--line N --col M] <file>"}, run_find_cursor_tick},
+			{"mdslink", {"[options] <input files...>"}, run_mdslink},
+			{"quickrom", {"[--out rom.bin] <input files...>"}, run_quickrom},
+			{"export", {"<file> --vgm|--wav [--out path] [--chip-type ym2612|ym3438]"}, run_export},
+	};
+
+	void print_usage()
+	{
+		std::cerr << "Usage:\n";
+		for (const Command &command : kCommands)
 		{
-			std::string arg = argv[i];
-			if (arg == "--start" && i + 1 < argc)
-			{
-				has_start = parse_line_col(argv[++i], start_line, start_col);
-			}
-			else if (arg == "--follow")
-			{
-				follow = true;
-			}
-			else if (arg == "--hot-reload")
-			{
-				hot_reload = true;
-			}
-			else if (arg == "--path" && i + 1 < argc)
-			{
-				display_path = argv[++i];
-			}
-			else if (arg == "--chip-type" && i + 1 < argc)
-			{
-				if (!parse_chip_type(argv[++i], chip_type))
-				{
-					std::cerr << "invalid chip type (expected ym2612 or ym3438)\n";
-					return 1;
-				}
-			}
+			for (const std::string usage : command.usage)
+				std::cerr << "  ctrmml-cmd " << command.name << (usage.empty() ? "" : " ") << usage << "\n";
 		}
-
-		// `--hot-reload` is meaningful only when reading MML over stdin —
-		// nothing else gives the LSP a channel to push updates through.
-		if (hot_reload && !use_stdin)
-		{
-			std::cerr << "ctrmml-cmd play: --hot-reload requires --stdin\n";
-			return 1;
-		}
-
-		std::string initial;
-		if (hot_reload)
-		{
-			// The first stdin frame carries the initial MML; the reader below
-			// processes the others.
-			if (read_framed_update(std::cin, initial) != FrameOutcome::Update)
-			{
-				std::cerr << "ctrmml-cmd play: hot-reload expected initial UPDATE frame\n";
-				return 1;
-			}
-		}
-		else if (use_stdin)
-		{
-			initial = read_stdin();
-		}
-		CompiledSong compile = compile_mml(use_stdin ? stdin_source(initial, display_path) : mml_file(file));
-
-		uint32_t start_ticks = 0;
-		if (has_start)
-		{
-			if (start_line > 0)
-				--start_line;
-			if (start_col > 0)
-				--start_col;
-			start_ticks = static_cast<uint32_t>(
-					find_cursor_tick(*compile.song, compile.lines, start_line, start_col));
-		}
-
-		VgmAudioRenderer renderer(compile.song, start_ticks);
-		renderer.set_ym2612_chip_type(chip_type);
-		renderer.setup_stream(44100);
-
-#if !defined(_WIN32)
-		signal(SIGINT, handle_signal);
-		signal(SIGTERM, handle_signal);
-#endif
-
-		AudioOutput output;
-		if (!output.start(&renderer, 44100))
-		{
-			std::cerr << "audio output failed\n";
-			return 1;
-		}
-
-		write_pid();
-
-		// Hot-reload: spin a background reader that pulls subsequent
-		// UPDATE frames off stdin and hands them to the render loop via a
-		// mutex-guarded queue. The reader exits on EOF / END / parse
-		// error.
-		std::mutex pending_mu;
-		std::optional<std::string> pending_mml;
-		std::thread reader;
-		if (hot_reload)
-		{
-			reader = std::thread([&]() {
-				std::string body;
-				while (!g_stop_requested.load())
-				{
-					FrameOutcome outcome = read_framed_update(std::cin, body);
-					if (outcome != FrameOutcome::Update)
-						break;
-					{
-						std::lock_guard<std::mutex> lock(pending_mu);
-						pending_mml = body;
-					}
-				}
-			});
-		}
-
-		uint32_t last_ticks = 0xffffffffu;
-		while (!renderer.is_finished() && !g_stop_requested.load())
-		{
-			if (hot_reload)
-			{
-				std::optional<std::string> next;
-				{
-					std::lock_guard<std::mutex> lock(pending_mu);
-					if (pending_mml.has_value())
-						next.swap(pending_mml);
-				}
-				if (next.has_value())
-				{
-					// An error leaves the renderer untouched: the previous version
-					// keeps playing until the mistake is fixed.
-					const char *failed = "hot-reload: compile failed: ";
-					try
-					{
-						CompiledSong fresh = compile_mml(stdin_source(*next, display_path));
-						failed = "hot-reload: relink failed: ";
-						auto driver = renderer.get_driver();
-						renderer.relink_song(fresh.song, driver ? driver->get_player_ticks() : 0);
-						compile = std::move(fresh);
-					}
-					catch (...)
-					{
-						std::cerr << failed << current_exception_text() << "\n";
-					}
-				}
-			}
-
-			if (follow)
-			{
-				auto driver = renderer.get_driver();
-				uint32_t ticks = driver ? driver->get_player_ticks() : 0;
-				if (ticks != last_ticks)
-				{
-					last_ticks = ticks;
-					auto positions = collect_highlights(compile.tracks, ticks, 64);
-					emit_highlight(ticks, positions);
-				}
-			}
-			std::this_thread::sleep_for(std::chrono::milliseconds(10));
-		}
-
-		renderer.stop_playback();
-		output.stop();
-		if (follow && !renderer.last_error().empty())
-			emit_playback_error(renderer.last_error());
-		clear_pid();
-		if (hot_reload)
-		{
-			// The reader may be blocked in a read that nothing but the end of the
-			// process interrupts, holding the lock of stdin.
-			std::cout.flush();
-			std::_Exit(0);
-		}
-		return 0;
 	}
-
-	print_usage();
-	return 1;
 }
 
 int main(int argc, char **argv)
 {
+	const CliArgs args(argv + std::min(argc, 2), argv + argc);
 	try
 	{
-		return run(argc, argv);
+		for (const Command &command : kCommands)
+		{
+			if (argc > 1 && command.name == argv[1] && (!args.empty() || command.run == run_stop))
+				return command.run(args);
+		}
+		print_usage();
+	}
+	catch (UsageError &)
+	{
+		print_usage();
 	}
 	catch (...)
 	{
 		std::cerr << current_exception_text() << std::endl;
-		return 1;
 	}
+	return 1;
 }
