@@ -128,13 +128,15 @@ namespace
 	}
 
 	// An error leaves the previous version playing.
-	void hot_reload_song(const MmlSource &source, CompiledSong &playing, VgmAudioRenderer &renderer)
+	void hot_reload_song(const MmlSource &source, CompiledSong &playing, VgmAudioRenderer &renderer,
+			AudioOutput &output)
 	{
 		const char *failed = "hot-reload: compile failed: ";
 		try
 		{
 			CompiledSong fresh = compile_mml(source);
 			failed = "hot-reload: relink failed: ";
+			const auto lock = output.lock_renderer();
 			renderer.relink_song(fresh.song, renderer.get_driver()->get_player_ticks());
 			playing = std::move(fresh);
 		}
@@ -210,12 +212,18 @@ int run_play(const CliArgs &args)
 		start_update_reader();
 
 	std::optional<uint32_t> last_ticks;
-	while (!renderer.is_finished() && !g_stop_requested.load())
+	while (!g_stop_requested.load())
 	{
 		if (const auto text = take_update())
-			hot_reload_song(input.stdin_source(*text), song, renderer);
+			hot_reload_song(input.stdin_source(*text), song, renderer, output);
 
-		const uint32_t ticks = renderer.get_driver()->get_player_ticks();
+		uint32_t ticks = 0;
+		{
+			const auto lock = output.lock_renderer();
+			if (renderer.is_finished())
+				break;
+			ticks = renderer.get_driver()->get_player_ticks();
+		}
 		if (follow && ticks != last_ticks)
 		{
 			last_ticks = ticks;

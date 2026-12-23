@@ -65,6 +65,11 @@ void AudioOutput::stop()
 	running = false;
 }
 
+std::unique_lock<std::mutex> AudioOutput::lock_renderer()
+{
+	return std::unique_lock<std::mutex>(renderer_mutex);
+}
+
 void AudioOutput::data_callback(ma_device *dev, void *output, const void *input, uint32_t frame_count)
 {
 	(void)input;
@@ -88,7 +93,10 @@ void AudioOutput::fill(int16_t *output, uint32_t frames)
 	if (scratch.size() < frames)
 		scratch.resize(frames);
 	std::memset(scratch.data(), 0, frames * sizeof(WAVE_32BS));
-	renderer->get_sample(scratch.data(), static_cast<int>(frames));
+	{
+		const auto lock = lock_renderer();
+		renderer->get_sample(scratch.data(), static_cast<int>(frames));
+	}
 
 	for (uint32_t i = 0; i < frames; ++i)
 	{
