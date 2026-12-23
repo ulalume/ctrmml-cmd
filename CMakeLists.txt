@@ -49,20 +49,11 @@ FetchContent_Declare(
   GIT_REPOSITORY https://github.com/aaronsgiles/ymfm
   GIT_TAG 17decfae857b92ab55fbb30ade2287ace095a381
 )
-FetchContent_Declare(
-  miniaudio
-  GIT_REPOSITORY https://github.com/mackron/miniaudio
-  GIT_TAG 0.11.21
-)
 
 FetchContent_MakeAvailable(ctrmml)
 FetchContent_GetProperties(ymfm)
 if(NOT ymfm_POPULATED)
   FetchContent_Populate(ymfm)
-endif()
-FetchContent_GetProperties(miniaudio)
-if(NOT miniaudio_POPULATED)
-  FetchContent_Populate(miniaudio)
 endif()
 
 if(TARGET ctrmml)
@@ -238,6 +229,17 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
 
 else()
   # ---------- Native build ----------
+
+  # The header alone: a clone of the repository is over 300 MB.
+  FetchContent_Declare(
+    miniaudio
+    URL https://raw.githubusercontent.com/mackron/miniaudio/0.11.21/miniaudio.h
+    URL_HASH SHA256=6b2029714f8634c4d7c70cc042f45074e0565766113fc064f20cd27c986be9c9
+    DOWNLOAD_NO_EXTRACT TRUE
+    DOWNLOAD_DIR "${FETCHCONTENT_BASE_DIR}/miniaudio-src"
+  )
+  FetchContent_MakeAvailable(miniaudio)
+
   add_library(ctrmml-cmd-lib STATIC
     ${CTRMML_CMD_CORE_SOURCES}
     src/audio_output.cpp)
@@ -255,55 +257,12 @@ else()
   target_link_libraries(ctrmml-cmd PRIVATE ctrmml-cmd-lib)
 
   if(BUILD_TESTING)
-    function(add_check_json_test name fixture expected_ok expected_errors expected_warnings expected_message expected_position)
-      set(expected_code "playback_unsupported_warning")
-      if(ARGC GREATER 7)
-        list(GET ARGN 0 expected_code)
-      endif()
-      add_test(NAME ${name}
-        COMMAND ${CMAKE_COMMAND}
-          "-DCTRMML_CMD=$<TARGET_FILE:ctrmml-cmd>"
-          "-DFIXTURE=${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/${fixture}"
-          "-DEXPECT_OK=${expected_ok}"
-          "-DEXPECT_ERRORS=${expected_errors}"
-          "-DEXPECT_WARNINGS=${expected_warnings}"
-          "-DEXPECT_MESSAGE=${expected_message}"
-          "-DEXPECT_POSITION=${expected_position}"
-          "-DEXPECT_CODE=${expected_code}"
-          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_json.cmake")
-      set_tests_properties(${name} PROPERTIES TIMEOUT 5)
-    endfunction()
-
-    add_check_json_test(check_channel_macro_repro channel_macro_repro.mml TRUE 0 1
-      "Panning is not supported for PSG channels: in-app playback will stop here (MDSDRV hardware ignores it) (channel G, macro *401)"
-      "\"line\":4,\"col\":9")
-    add_check_json_test(check_channel_macro_fm_only channel_macro_fm_only.mml TRUE 0 0 "" "")
-    add_check_json_test(check_channel_direct_psg channel_direct_psg.mml FALSE 1 0
-      "Panning not supported for PSG channels" "\"line\":2,\"col\":6")
-    add_check_json_test(check_channel_pan_clear channel_pan_clear.mml TRUE 0 0 "" "")
-    add_check_json_test(check_instrument_type_case instrument_type_case.mml TRUE 0 0 "" "")
-    add_check_json_test(check_channel_nested_loop channel_nested_loop.mml TRUE 0 1
-      "Panning is not supported for PSG channels: in-app playback will stop here (MDSDRV hardware ignores it) (channel G, macro *403)"
-      "\"line\":4,\"col\":6")
-    add_check_json_test(check_channel_lfo channel_lfo.mml TRUE 0 1
-      "LFO is not supported for PSG channels: in-app playback will stop here (MDSDRV hardware interprets it as a noise-mode command) (channel G)"
-      "\"line\":2,\"col\":6")
-    add_check_json_test(check_note_range_macro note_range_macro.mml TRUE 0 1
-      "Above the MDSDRV/ROM melodic range: ROM export will fail (95 > 94) (channel A, macro *401)"
-      "\"line\":3,\"col\":9" rom_note_range_warning)
-    add_check_json_test(check_note_range_macro_drum note_range_macro_drum.mml TRUE 0 0 "" "")
-    add_check_json_test(check_note_range_direct_macro note_range_direct_macro.mml TRUE 0 2
-      "Above the MDSDRV/ROM melodic range: ROM export will fail (95 > 94) (channel A, macro *401)"
-      "\"line\":3,\"col\":9" rom_note_range_warning)
-
-    add_test(NAME export_paths_native
-      COMMAND ${CMAKE_COMMAND}
-        "-DCTRMML_CMD=$<TARGET_FILE:ctrmml-cmd>"
-        "-DBAD_FIXTURE=${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/channel_macro_repro.mml"
-        "-DCLEAN_FIXTURE=${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/channel_pan_clear.mml"
-        "-DOUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/export-path-test-native"
-        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/export_paths.cmake")
-    set_tests_properties(export_paths_native PROPERTIES TIMEOUT 20)
+    find_program(CTRMML_BASH bash)
+    if(CTRMML_BASH AND NOT WIN32)
+      add_test(NAME cli
+        COMMAND ${CTRMML_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli.sh" $<TARGET_FILE:ctrmml-cmd>)
+      set_tests_properties(cli PROPERTIES TIMEOUT 60)
+    endif()
 
     add_executable(wasm-export-api-test
       tests/wasm_export_api_test.cpp

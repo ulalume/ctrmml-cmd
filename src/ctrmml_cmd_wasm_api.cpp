@@ -18,6 +18,7 @@
 #include "platform/mdsdrv.h"
 #include "rom_builder.h"
 #include "song_blob.h"
+#include "stringf.h"
 #include "template_rom_data.h"
 #include "vgm_export.h"
 #include "wav_export.h"
@@ -592,7 +593,6 @@ extern "C" const char *ctrmml_cmd_wasm_find_cursor_channel_json(uint32_t line, u
 				{
 					ins_id = static_cast<uint16_t>(event.param);
 					pending_overrides.clear();
-					fm3_flags = -1;
 				}
 			}
 			else if (event.type == Event::PLATFORM && (before_cursor_line || is_before_cursor(event)))
@@ -603,7 +603,7 @@ extern "C" const char *ctrmml_cmd_wasm_find_cursor_channel_json(uint32_t line, u
 					if (cmd.empty()) continue;
 					const std::string &cmd_name = cmd[0];
 
-					if (cmd_name == "fm3" && cmd.size() >= 2)
+					if (iequal(cmd_name, "fm3") && cmd.size() >= 2)
 					{
 						fm3_flags = static_cast<int>(
 							0x80 | ((std::strtol(cmd[1].c_str(), nullptr, 2) ^ 0x0f) & 0x0f));
@@ -614,7 +614,7 @@ extern "C" const char *ctrmml_cmd_wasm_find_cursor_channel_json(uint32_t line, u
 					uint8_t reg = MDSDRV_get_register(cmd_name);
 					if (reg == 0) continue;
 
-					int value = std::strtol(cmd[1].c_str(), nullptr, 10);
+					int value = std::strtol(cmd[1].c_str(), nullptr, 0);
 					bool relative = (reg >= 0xfc) && (cmd[1][0] == '+' || cmd[1][0] == '-');
 					pending_overrides.push_back({reg, value, relative});
 				}

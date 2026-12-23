@@ -147,21 +147,24 @@ namespace
 		return buffer.str();
 	}
 
-	bool parse_line_col(const std::string &value, uint32_t &line, uint32_t &col)
+	bool parse_uint(const std::string &value, uint32_t &out)
 	{
-		auto pos = value.find(':');
-		if (pos == std::string::npos)
-			return false;
 		try
 		{
-			line = static_cast<uint32_t>(std::stoul(value.substr(0, pos)));
-			col = static_cast<uint32_t>(std::stoul(value.substr(pos + 1)));
+			out = static_cast<uint32_t>(std::stoul(value));
 			return true;
 		}
 		catch (...)
 		{
 			return false;
 		}
+	}
+
+	bool parse_line_col(const std::string &value, uint32_t &line, uint32_t &col)
+	{
+		auto pos = value.find(':');
+		return pos != std::string::npos && parse_uint(value.substr(0, pos), line)
+				&& parse_uint(value.substr(pos + 1), col);
 	}
 
 	bool parse_chip_type(const std::string &value, Ym2612ChipType &chip_type)
@@ -352,10 +355,14 @@ int main(int argc, char **argv)
 				display_path = argv[++i];
 			else if (arg == "--stdin" || arg == "-")
 				use_stdin = true;
-			else if (arg == "--line" && i + 1 < argc)
-				line = static_cast<uint32_t>(std::stoul(argv[++i]));
-			else if (arg == "--col" && i + 1 < argc)
-				col = static_cast<uint32_t>(std::stoul(argv[++i]));
+			else if ((arg == "--line" || arg == "--col") && i + 1 < argc)
+			{
+				if (!parse_uint(argv[++i], arg == "--line" ? line : col))
+				{
+					print_usage();
+					return 1;
+				}
+			}
 			else if (target_file.empty())
 				target_file = arg;
 		}
@@ -727,20 +734,14 @@ int main(int argc, char **argv)
 		output.stop();
 		if (follow && !renderer.last_error().empty())
 			emit_playback_error(renderer.last_error());
-		if (reader.joinable())
-		{
-			// Unblock the reader's `std::cin.read` so we can join cleanly
-			// before the stack frame goes away. Detaching here would let
-			// the thread outlive its captured locals (`pending_*`) and
-			// the underlying mutex — a real use-after-free on shutdown.
-#if defined(_WIN32)
-			std::freopen("nul", "r", stdin);
-#else
-			std::freopen("/dev/null", "r", stdin);
-#endif
-			reader.join();
-		}
 		clear_pid();
+		if (hot_reload)
+		{
+			// The reader may be blocked in a read that nothing but the end of the
+			// process interrupts, holding the lock of stdin.
+			std::cout.flush();
+			std::_Exit(0);
+		}
 		return 0;
 	}
 
