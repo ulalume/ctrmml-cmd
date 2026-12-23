@@ -143,7 +143,8 @@ namespace
 				"A @2 f g a\n"  // line 17
 				"B @1 c d @3 e\n"  // line 18
 				"C @1 'tl1 20' c 'tl1 40' d\n" // line 19
-				"C 'FM3 0011' @2 'tl1 0x15' d\n"; // line 20
+				"C 'FM3 0011' @2 'tl1 0x15' d\n" // line 20
+				"*40 c @3 d\n"; // line 21
 		if (ctrmml_cmd_wasm_compile(text.c_str(), dir.string().c_str()) != 0)
 		{
 			std::cerr << "cursor channel compile failed: " << ctrmml_cmd_wasm_get_compile_error() << '\n';
@@ -157,6 +158,12 @@ namespace
 		ok &= expect_cursor_op1_tl(19, 16, 20);
 		ok &= expect_cursor_op1_tl(19, 26, 40);
 		ok &= expect_cursor_op1_tl(20, 29, 0x15);
+		ok &= expect_cursor_instrument(21, 10, 3);
+		if (std::string(ctrmml_cmd_wasm_find_cursor_channel_json(21, 5)) != "null")
+		{
+			std::cerr << "the instrument of a macro before its first @ should be unknown\n";
+			ok = false;
+		}
 		// The flags are the operators that fm3 leaves out, and stay when the instrument changes.
 		const std::string json = ctrmml_cmd_wasm_find_cursor_channel_json(20, 29);
 		if (json.find("\"fm3_flags\":140") == std::string::npos)

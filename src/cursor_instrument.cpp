@@ -38,18 +38,16 @@ namespace
 		byte = static_cast<uint8_t>(relative ? std::clamp(byte + value, 0, 127) : value);
 	}
 
-	// The channel with the last event before or at the cursor, or the first
-	// channel on the line. A line like `ABC {c/e/g}` has events of several.
-	int find_channel(Song &song, const LineTrackPositionMap &line_tracks, int line, int col)
+	// The track with the last event before or at the cursor, or the first
+	// track on the line. A line like `ABC {c/e/g}` has events of several.
+	int find_track(Song &song, const LineTrackPositionMap &line_tracks, int line, int col)
 	{
-		int channel = -1;
+		int found = -1;
 		int nearest_col = -1;
 		for (const auto &[track_id, event_count] : line_tracks)
 		{
-			if (track_id >= kChannelTrackCount)
-				continue;
-			if (channel < 0)
-				channel = track_id;
+			if (found < 0)
+				found = track_id;
 			Track &track = song.get_track(track_id);
 			for (unsigned long i = 0; i < event_count; ++i)
 			{
@@ -59,11 +57,11 @@ namespace
 						&& static_cast<int>(ref->get_column()) > nearest_col)
 				{
 					nearest_col = ref->get_column();
-					channel = track_id;
+					found = track_id;
 				}
 			}
 		}
-		return channel;
+		return found;
 	}
 }
 
@@ -92,15 +90,16 @@ std::optional<CursorInstrument> find_cursor_instrument(
 	const int line = static_cast<int>(cursor_line);
 	const int col = static_cast<int>(cursor_col);
 	const auto line_tracks = lines.find(line);
-	const int channel = line_tracks == lines.end() ? -1 : find_channel(song, line_tracks->second, line, col);
-	if (channel < 0)
+	const int track_id = line_tracks == lines.end() ? -1 : find_track(song, line_tracks->second, line, col);
+	if (track_id < 0)
 		return std::nullopt;
 
 	CursorInstrument result;
-	result.track_id = channel;
+	result.track_id = track_id;
 	result.octave = kDefaultOctave;
-	auto instrument = find_instrument(data, 0);
-	Track &track = song.get_track(channel);
+	// A macro starts with the instrument of its caller, which is not known here.
+	auto instrument = track_id < kChannelTrackCount ? find_instrument(data, 0) : std::nullopt;
+	Track &track = song.get_track(track_id);
 	for (unsigned long i = 0; i < track.get_event_count(); ++i)
 	{
 		const Event &event = track.get_event(i);
