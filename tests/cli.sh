@@ -3,6 +3,8 @@
 # print, their exit codes and the files they write with that file.
 #   cli.sh <ctrmml-cmd> [--update]
 set -u
+# The order of the files that a command writes depends on the locale.
+export LC_ALL=C
 tests="$(cd "$(dirname "$0")" && pwd)"
 cmd="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 work="$(mktemp -d)"
