@@ -253,7 +253,10 @@ else()
     target_compile_options(ctrmml-cmd-lib PRIVATE /FIstring)
   endif()
 
-  add_executable(ctrmml-cmd src/main.cpp)
+  add_executable(ctrmml-cmd
+    src/main.cpp
+    src/cli_options.cpp
+    src/play_command.cpp)
   target_link_libraries(ctrmml-cmd PRIVATE ctrmml-cmd-lib)
 
   if(BUILD_TESTING)
