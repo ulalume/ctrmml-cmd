@@ -2,7 +2,7 @@
 file(READ "${INPUT_FILE}" TEMPLATE_HEX HEX)
 string(REGEX REPLACE "(..)" "0x\\1," TEMPLATE_ARRAY "${TEMPLATE_HEX}")
 file(WRITE "${OUTPUT_FILE}"
-"#include \"template_rom_data.h\"
+"#include \"export/template_rom_data.h\"
 
 namespace ctrmml_embedded
 {
