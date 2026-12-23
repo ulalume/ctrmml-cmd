@@ -14,6 +14,12 @@ enum class Ym2612ChipType
 	Ym3438 = 1,
 };
 
+//! The chip type of a number from JavaScript.
+constexpr Ym2612ChipType ym2612_chip_type(int number)
+{
+	return number == 1 ? Ym2612ChipType::Ym3438 : Ym2612ChipType::Ym2612;
+}
+
 class YmfmYm2612Device
 {
 public:

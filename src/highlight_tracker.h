@@ -37,6 +37,7 @@ struct TrackInfo
 		int16_t transpose;
 		uint16_t pitch_envelope;
 		uint16_t portamento;
+		std::shared_ptr<InputRef> position; //!< In the track itself, not in a macro it calls.
 		std::vector<std::shared_ptr<InputRef>> references;
 	};
 
@@ -64,8 +65,10 @@ std::vector<HighlightPosition> collect_highlights(
 		uint32_t ticks,
 		uint32_t max_entries);
 
-int32_t find_cursor_tick(
-		const Song &song,
+//! The tick of the first event at or after the cursor, the earliest of the
+//! channels on the line; 0 if there is none. `line` and `col` are 0-based.
+uint32_t find_cursor_tick(
+		Song &song,
 		const CompileLineMap &lines,
 		uint32_t line,
 		uint32_t col);

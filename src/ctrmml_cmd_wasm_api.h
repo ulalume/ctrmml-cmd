@@ -47,7 +47,8 @@ extern "C"
 	const char *ctrmml_cmd_wasm_get_quickrom_info();
 	const char *ctrmml_cmd_wasm_get_mdslink_info();
 
-	// Track data (JSON) — visualization
+	// Track data (JSON) — visualization. `line` and `col` of an event are
+	// 0-based and those of its note or macro call in the track itself.
 	const char *ctrmml_cmd_wasm_get_track_data_json();
 
 	// Cursor channel info (JSON) — instrument data at cursor position

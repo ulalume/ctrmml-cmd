@@ -85,9 +85,7 @@ PLAYER_EXPORT(player_set_mute_mask) void player_set_mute_mask(int32_t chip_id, u
 
 PLAYER_EXPORT(player_set_ym2612_chip_type) void player_set_ym2612_chip_type(int chip_type)
 {
-	g_playback.set_ym2612_chip_type(chip_type == static_cast<int>(Ym2612ChipType::Ym3438)
-			? Ym2612ChipType::Ym3438
-			: Ym2612ChipType::Ym2612);
+	g_playback.set_ym2612_chip_type(ym2612_chip_type(chip_type));
 }
 
 PLAYER_EXPORT(player_set_stop_at_pcm_end) void player_set_stop_at_pcm_end(int enabled)

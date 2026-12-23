@@ -143,7 +143,8 @@ namespace
 				"A @2 f g a\n"  // line 17
 				"B @1 c d @3 e\n"  // line 18
 				"C @1 'tl1 20' c 'tl1 40' d\n" // line 19
-				"C 'FM3 0011' @2 'tl1 0x15' d\n"; // line 20
+				"C 'FM3 0011' @2 'tl1 0x15' d\n" // line 20
+				"*40 c @3 d\n"; // line 21
 		if (ctrmml_cmd_wasm_compile(text.c_str(), dir.string().c_str()) != 0)
 		{
 			std::cerr << "cursor channel compile failed: " << ctrmml_cmd_wasm_get_compile_error() << '\n';
@@ -157,6 +158,12 @@ namespace
 		ok &= expect_cursor_op1_tl(19, 16, 20);
 		ok &= expect_cursor_op1_tl(19, 26, 40);
 		ok &= expect_cursor_op1_tl(20, 29, 0x15);
+		ok &= expect_cursor_instrument(21, 10, 3);
+		if (std::string(ctrmml_cmd_wasm_find_cursor_channel_json(21, 5)) != "null")
+		{
+			std::cerr << "the instrument of a macro before its first @ should be unknown\n";
+			ok = false;
+		}
 		// The flags are the operators that fm3 leaves out, and stay when the instrument changes.
 		const std::string json = ctrmml_cmd_wasm_find_cursor_channel_json(20, 29);
 		if (json.find("\"fm3_flags\":140") == std::string::npos)
@@ -164,6 +171,23 @@ namespace
 			std::cerr << "expected fm3_flags 140, got " << json << '\n';
 			ok = false;
 		}
+		return ok;
+	}
+
+	bool test_event_positions(const std::filesystem::path &dir)
+	{
+		const std::string text = "#platform megadrive\n" + fm_instrument(1, 4) +
+				"*40 d\n"
+				"*50 e\n"
+				"A @1 c *40\n"  // line 8
+				"A D50 a\n"; // line 9
+		bool ok = ctrmml_cmd_wasm_compile(text.c_str(), dir.string().c_str()) == 0;
+		const std::string json = ctrmml_cmd_wasm_get_track_data_json();
+		for (const char *position : {"\"line\":8,\"col\":5,\"tick\":0,", "\"line\":8,\"col\":7,\"tick\":24,",
+						 "\"line\":9,\"col\":6,\"tick\":48,"})
+			ok &= json.find(position) != std::string::npos;
+		if (!ok)
+			std::cerr << "expected the positions of the events, got " << json << '\n';
 		return ok;
 	}
 
@@ -212,6 +236,7 @@ int main(int argc, char **argv)
 	ctrmml_cmd_wasm_set_ym2612_chip_type(0);
 	ok &= test_pack_song(clean_text, base_dir);
 	ok &= test_cursor_channel_instrument(output_dir);
+	ok &= test_event_positions(output_dir);
 	ok &= test_instrument_data_follows_compile(output_dir);
 
 	std::filesystem::remove(output_dir / "wasm-bad.wav");

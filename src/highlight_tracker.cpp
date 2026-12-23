@@ -3,7 +3,7 @@
 #include "input.h"
 
 #include <algorithm>
-#include <limits>
+#include <optional>
 #include <unordered_set>
 
 TrackInfoGenerator::TrackInfoGenerator(Song &song, Track &track)
@@ -66,6 +66,7 @@ void TrackInfoGenerator::write_event()
 		ext.pitch_envelope = get_var(Event::PITCH_ENVELOPE);
 		ext.portamento = get_var(Event::PORTAMENTO);
 		ext.references = get_references();
+		ext.position = ext.references.back();
 		if (get_var(Event::DRUM_MODE))
 			ext.references.push_back(reference);
 		events.emplace(get_play_time(), std::move(ext));
@@ -118,28 +119,17 @@ std::vector<HighlightPosition> collect_highlights(
 	}
 
 	std::vector<HighlightPosition> out;
-	out.reserve(max_entries);
 	for (uint64_t key : uniq)
 	{
 		if (out.size() >= max_entries)
 			break;
-		HighlightPosition pos{
-				static_cast<uint32_t>(key >> 32),
-				static_cast<uint32_t>(key & 0xffffffffu),
-		};
-		out.push_back(pos);
+		out.push_back({static_cast<uint32_t>(key >> 32), static_cast<uint32_t>(key)});
 	}
 	return out;
 }
 
 namespace
 {
-	struct EditorTickInfo
-	{
-		uint32_t line_tick = 0;
-		uint32_t cursor_tick = 0;
-	};
-
 	bool is_note_or_jump(Event::Type type)
 	{
 		return type == Event::NOTE || type == Event::TIE ||
@@ -152,20 +142,10 @@ namespace
 					 type == Event::LOOP_END;
 	}
 
-	uint32_t get_subroutine_length(
-			Song &song,
-			unsigned int param,
-			unsigned int max_recursion);
-
 	uint32_t get_loop_length(
-			Song &song,
 			Track &track,
-			unsigned long position,
-			unsigned int max_recursion)
+			unsigned long position)
 	{
-		if (max_recursion == 0)
-			return 0;
-
 		int depth = 0;
 		int count = track.get_event(position).param - 1;
 		int start_time = 0;
@@ -218,8 +198,7 @@ namespace
 			}
 			else if (event.type == Event::LOOP_END)
 			{
-				end_time = event.play_time +
-									 get_loop_length(song, track, event_count - 1, max_recursion - 1);
+				end_time = event.play_time + get_loop_length(track, event_count - 1);
 			}
 			return end_time - track.get_event(0).play_time;
 		}
@@ -229,126 +208,65 @@ namespace
 		}
 	}
 
-	EditorTickInfo find_editor_ticks(
-			Song &song,
-			const CompileLineMap &lines,
-			uint32_t line,
-			uint32_t col)
+	// Empty if the channel has no event at or after the cursor to play.
+	std::optional<uint32_t> find_channel_tick(Song &song, Track &track, unsigned long line_end, int line, int col)
 	{
-		EditorTickInfo info{};
-		uint32_t song_pos_at_line = std::numeric_limits<uint32_t>::max();
-		uint32_t song_pos_at_cursor = std::numeric_limits<uint32_t>::max();
-
-		auto line_it = lines.find(static_cast<int>(line));
-		if (line_it == lines.end())
-			return info;
-
-		const auto &line_map = line_it->second;
-		for (const auto &track_pos : line_map)
+		// The first event of the line that is not before the cursor.
+		unsigned long next = line_end;
+		while (next > 0)
 		{
-			if (track_pos.first >= kChannelTrackCount)
-				continue;
-
-			try
-			{
-				Track &track = song.get_track(track_pos.first);
-				unsigned long position = track_pos.second;
-				unsigned long event_count = track.get_event_count();
-				if (!event_count)
-					continue;
-				uint32_t track_song_pos_at_cursor = std::numeric_limits<uint32_t>::max();
-
-				while (position-- > 0)
-				{
-					auto ref = track.get_event(position).reference;
-					if (ref != nullptr)
-					{
-						int ref_line = ref->get_line();
-						int ref_col = ref->get_column();
-						if (ref_line < static_cast<int>(line) ||
-								(ref_line == static_cast<int>(line) &&
-								 ref_col < static_cast<int>(col)))
-						{
-							break;
-						}
-					}
-				}
-
-				bool found_right_of_cursor = false;
-				while (++position < event_count)
-				{
-					auto &event = track.get_event(position);
-					if (is_note_or_jump(event.type))
-					{
-						track_song_pos_at_cursor = event.play_time;
-						found_right_of_cursor = true;
-						break;
-					}
-					if (is_loop_event(event.type))
-						break;
-				}
-
-				bool passed_line = false;
-				while ((!passed_line || !found_right_of_cursor) && position-- > 0)
-				{
-					auto &event = track.get_event(position);
-					uint32_t length = event.on_time + event.off_time;
-					if (event.type == Event::JUMP)
-					{
-						length = get_subroutine_length(song, event.param, 10);
-					}
-					else if (event.type == Event::LOOP_END)
-					{
-						length = get_loop_length(song, track, position, 10);
-					}
-
-					auto ref = event.reference;
-					if (ref != nullptr)
-					{
-						passed_line = ref->get_line() < static_cast<int>(line);
-						if (!passed_line)
-						{
-							song_pos_at_line = std::min(song_pos_at_line, event.play_time);
-						}
-					}
-
-					if (!found_right_of_cursor && length != 0)
-					{
-						if (is_note_or_jump(event.type) || event.type == Event::LOOP_END)
-						{
-							track_song_pos_at_cursor = event.play_time + length;
-							found_right_of_cursor = true;
-						}
-					}
-				}
-
-				if (track_song_pos_at_cursor != std::numeric_limits<uint32_t>::max())
-				{
-					song_pos_at_cursor = std::min(song_pos_at_cursor, track_song_pos_at_cursor);
-					if (track_song_pos_at_cursor < song_pos_at_line)
-						song_pos_at_line = track_song_pos_at_cursor;
-				}
-			}
-			catch (std::exception &)
-			{
-				continue;
-			}
+			const auto &ref = track.get_event(next - 1).reference;
+			if (ref && (static_cast<int>(ref->get_line()) < line
+					|| (static_cast<int>(ref->get_line()) == line && static_cast<int>(ref->get_column()) < col)))
+				break;
+			--next;
+		}
+		for (; next < track.get_event_count(); ++next)
+		{
+			const Event &event = track.get_event(next);
+			if (is_note_or_jump(event.type))
+				return event.play_time;
+			if (is_loop_event(event.type))
+				break;
 		}
 
-		if (song_pos_at_line != std::numeric_limits<uint32_t>::max())
-			info.line_tick = song_pos_at_line;
-		if (song_pos_at_cursor != std::numeric_limits<uint32_t>::max())
-			info.cursor_tick = song_pos_at_cursor;
-		return info;
+		// None before the end of the loop or the track: where the last one ends.
+		while (next-- > 0)
+		{
+			const Event &event = track.get_event(next);
+			uint32_t length = event.on_time + event.off_time;
+			if (event.type == Event::JUMP)
+				length = get_subroutine_length(song, event.param, 10);
+			else if (event.type == Event::LOOP_END)
+				length = get_loop_length(track, next);
+			else if (!is_note_or_jump(event.type))
+				continue;
+			if (length != 0)
+				return event.play_time + length;
+		}
+		return std::nullopt;
 	}
 }
 
-int32_t find_cursor_tick(
-		const Song &song,
+uint32_t find_cursor_tick(
+		Song &song,
 		const CompileLineMap &lines,
 		uint32_t line,
 		uint32_t col)
 {
-	return static_cast<int32_t>(
-			find_editor_ticks(const_cast<Song &>(song), lines, line, col).cursor_tick);
+	const auto line_tracks = lines.find(static_cast<int>(line));
+	if (line_tracks == lines.end())
+		return 0;
+
+	std::optional<uint32_t> earliest;
+	for (const auto &[track_id, line_end] : line_tracks->second)
+	{
+		if (track_id >= kChannelTrackCount)
+			break;
+		const auto tick = find_channel_tick(song, song.get_track(track_id), line_end,
+				static_cast<int>(line), static_cast<int>(col));
+		if (tick && (!earliest || *tick < *earliest))
+			earliest = tick;
+	}
+	return earliest.value_or(0);
 }
