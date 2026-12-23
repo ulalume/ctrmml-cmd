@@ -83,6 +83,7 @@ set(CTRMML_CMD_CORE_SOURCES
   src/check_channel_events.cpp
   src/check_note_range.cpp
   src/check_supplemental.cpp
+  src/cursor_instrument.cpp
   src/highlight_tracker.cpp
   src/json_writer.cpp
   src/mml_compile.cpp

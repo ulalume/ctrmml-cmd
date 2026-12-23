@@ -164,8 +164,7 @@ namespace
 		if (colon == std::string::npos || !parse_uint(position.substr(0, colon), line)
 				|| !parse_uint(position.substr(colon + 1), col))
 			return 0;
-		return static_cast<uint32_t>(find_cursor_tick(*song.song, song.lines,
-				line > 0 ? line - 1 : 0, col > 0 ? col - 1 : 0));
+		return find_cursor_tick(*song.song, song.lines, line > 0 ? line - 1 : 0, col > 0 ? col - 1 : 0);
 	}
 }
 

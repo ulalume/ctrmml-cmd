@@ -1,17 +1,17 @@
 #include "ctrmml_cmd_wasm_api.h"
 
+#include <algorithm>
 #include <cstdlib>
-#include <cstring>
-#include <filesystem>
 #include <memory>
 #include <new>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "ctrmml_cmd.h"
+#include "cursor_instrument.h"
 #include "exception_text.h"
 #include "highlight_tracker.h"
-#include "input.h"
 #include "json_writer.h"
 #include "mdslink_tool.h"
 #include "mml_compile.h"
@@ -19,38 +19,32 @@
 #include "rom_builder.h"
 #include "song_blob.h"
 #include "song_export.h"
-#include "stringf.h"
 
 namespace
 {
 	Ym2612ChipType g_ym2612_chip_type = Ym2612ChipType::Ym2612;
 
-	CompiledSong g_compile;
-	std::unique_ptr<MDSDRV_Data> g_instrument_data;
-	bool g_instrument_data_stale = false;
+	CompiledSong g_compiled;
+	// The instruments of g_compiled, read by the first query for them.
+	std::unique_ptr<MDSDRV_Data> g_instruments;
 
 	std::string g_last_error;
-	std::string g_check_json_result;
-	std::string g_track_json;
-	std::string g_channel_json;
 	std::string g_quickrom_info;
 	std::string g_mdslink_info;
 
-	void set_error(const std::string &msg)
+	// Returned text lives until the next call that returns JSON.
+	const char *return_json(std::string json)
 	{
-		g_last_error = msg;
-	}
-
-	// Text from the editor, with its samples in `base_dir`.
-	MmlSource mml_text(const char *text, const char *base_dir)
-	{
-		return {text, base_dir, "input.mml"};
+		static std::string returned;
+		returned = std::move(json);
+		return returned.c_str();
 	}
 
 	// Runs a request. Returns 0, or 1 with its exception in g_last_error.
 	template <typename Request>
 	int run(Request request)
 	{
+		g_last_error.clear();
 		try
 		{
 			request();
@@ -58,69 +52,75 @@ namespace
 		}
 		catch (...)
 		{
-			set_error(current_exception_text());
+			g_last_error = current_exception_text();
 			return 1;
 		}
 	}
 
-	/** Instrument tables of g_compile.song for the JSON queries, read on the
-	 *  first query after g_compile changes. Null if there is no song or it
-	 *  cannot be read. */
-	const MDSDRV_Data *instrument_data()
+	template <typename... Pointers>
+	void require(Pointers... pointers)
 	{
-		if (g_instrument_data_stale)
-		{
-			g_instrument_data_stale = false;
-			g_instrument_data.reset();
-			if (g_compile.song)
-			{
-				try
-				{
-					auto data = std::make_unique<MDSDRV_Data>();
-					data->read_song(*g_compile.song);
-					g_instrument_data = std::move(data);
-				}
-				catch (std::exception &)
-				{
-				}
-			}
-		}
-		return g_instrument_data.get();
+		if (!(pointers && ...))
+			throw std::invalid_argument("invalid input");
 	}
 
-	/** Fills `inputs` from a char** array. Returns false on null entry. */
-	bool populate_inputs(std::vector<std::string> &inputs, const char **input_paths, int count)
+	// Text from the editor, with its samples in `base_dir`.
+	MmlSource editor_text(const char *text, const char *base_dir)
 	{
-		for (int i = 0; i < count; ++i)
+		require(text, base_dir);
+		return {text, base_dir, "input.mml"};
+	}
+
+	std::vector<std::string> input_files(const char **paths, int count)
+	{
+		require(paths, count > 0);
+		if (std::find(paths, paths + count, nullptr) != paths + count)
+			throw std::invalid_argument("null input path");
+		return {paths, paths + count};
+	}
+
+	// Null if there is no song or its instruments have an error.
+	const MDSDRV_Data *instruments()
+	{
+		if (!g_instruments && g_compiled.song)
 		{
-			if (!input_paths[i])
+			auto data = std::make_unique<MDSDRV_Data>();
+			try
 			{
-				set_error("null input path");
-				return false;
+				data->read_song(*g_compiled.song);
+				g_instruments = std::move(data);
 			}
-			inputs.push_back(input_paths[i]);
+			catch (std::exception &)
+			{
+			}
 		}
-		return true;
+		return g_instruments.get();
+	}
+
+	void write_instrument(JsonWriter &json, const InstrumentData &instrument)
+	{
+		const char *type = instrument.type == MDSDRV_Data::INS_FM ? "fm"
+				: instrument.type == MDSDRV_Data::INS_PSG ? "psg"
+				: instrument.type == MDSDRV_Data::INS_PCM ? "pcm"
+				: "unknown";
+		json.field("instrument_type", type);
+		if (instrument.bytes.empty())
+			return;
+		json.begin_array("data");
+		for (uint8_t byte : instrument.bytes)
+			json.value(byte);
+		json.end_array();
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Compilation
-// ---------------------------------------------------------------------------
-
 extern "C" int ctrmml_cmd_wasm_compile(const char *text, const char *base_dir)
 {
-	g_last_error.clear();
-
-	if (!text || !base_dir)
-	{
-		set_error("invalid input");
-		return 1;
-	}
-
-	g_compile = {};
-	g_instrument_data_stale = true;
-	return run([&] { g_compile = compile_mml(mml_text(text, base_dir)); });
+	return run([&] {
+		const MmlSource source = editor_text(text, base_dir);
+		g_compiled = {};
+		g_instruments.reset();
+		g_compiled = compile_mml(source);
+	});
 }
 
 extern "C" const char *ctrmml_cmd_wasm_get_compile_error()
@@ -128,166 +128,93 @@ extern "C" const char *ctrmml_cmd_wasm_get_compile_error()
 	return g_last_error.c_str();
 }
 
-extern "C" const char *ctrmml_cmd_wasm_check_json(const char *text,
-																									 const char *base_dir)
+extern "C" const char *ctrmml_cmd_wasm_check_json(const char *text, const char *base_dir)
 {
-	if (!text || !base_dir)
-	{
-		g_check_json_result = R"({"errors":[{"message":"invalid input"}],"warnings":[]})";
-		return g_check_json_result.c_str();
-	}
-
-	auto report = ctrmml_cmd::check(mml_text(text, base_dir), "input.mml", &g_compile);
-	g_check_json_result = ctrmml_cmd::check_report_json(report);
-	g_instrument_data_stale = true;
-
-	return g_check_json_result.c_str();
+	const auto report = ctrmml_cmd::check(editor_text(text, base_dir), "input.mml", &g_compiled);
+	g_instruments.reset();
+	return return_json(ctrmml_cmd::check_report_json(report));
 }
-
-// ---------------------------------------------------------------------------
-// Playback
-// ---------------------------------------------------------------------------
 
 extern "C" uint8_t *ctrmml_cmd_wasm_pack_song(uint32_t *size)
 {
-	g_last_error.clear();
-	if (size)
+	uint8_t *bytes = nullptr;
+	run([&] {
+		require(size);
 		*size = 0;
-	if (!g_compile.song)
-	{
-		set_error("no compiled song");
-		return nullptr;
-	}
-	try
-	{
-		const std::vector<uint8_t> packed = serialize_song(*g_compile.song, true);
-		auto *bytes = static_cast<uint8_t *>(std::malloc(packed.size()));
+		if (!g_compiled.song)
+			throw std::runtime_error("no compiled song");
+		const std::vector<uint8_t> packed = serialize_song(*g_compiled.song, true);
+		bytes = static_cast<uint8_t *>(std::malloc(packed.size()));
 		if (!bytes)
 			throw std::bad_alloc();
-		std::memcpy(bytes, packed.data(), packed.size());
-		if (size)
-			*size = static_cast<uint32_t>(packed.size());
-		return bytes;
-	}
-	catch (...)
-	{
-		set_error(current_exception_text());
-		return nullptr;
-	}
+		std::copy(packed.begin(), packed.end(), bytes);
+		*size = static_cast<uint32_t>(packed.size());
+	});
+	return bytes;
 }
 
-// ---------------------------------------------------------------------------
-// Highlights
-// ---------------------------------------------------------------------------
-
-extern "C" uint32_t ctrmml_cmd_wasm_get_highlights(uint32_t ticks,
-																											uint32_t *lines,
-																											uint32_t *cols,
-																											uint32_t max_entries)
+extern "C" uint32_t ctrmml_cmd_wasm_get_highlights(
+		uint32_t ticks, uint32_t *lines, uint32_t *cols, uint32_t max_entries)
 {
-	if (!lines || !cols || max_entries == 0)
-		return 0;
-
-	auto positions = collect_highlights(g_compile.tracks, ticks, max_entries);
-	uint32_t count = static_cast<uint32_t>(positions.size());
-	for (uint32_t i = 0; i < count; ++i)
+	const auto positions = collect_highlights(g_compiled.tracks, ticks, max_entries);
+	for (size_t i = 0; i < positions.size(); ++i)
 	{
 		lines[i] = positions[i].line;
 		cols[i] = positions[i].col;
 	}
-	return count;
+	return static_cast<uint32_t>(positions.size());
 }
 
 extern "C" int32_t ctrmml_cmd_wasm_find_cursor_tick(uint32_t line, uint32_t col)
 {
-	if (!g_compile.song)
+	if (!g_compiled.song)
 		return -1;
-	return find_cursor_tick(*g_compile.song, g_compile.lines, line, col);
-}
-
-// ---------------------------------------------------------------------------
-// Export
-// ---------------------------------------------------------------------------
-
-extern "C" int ctrmml_cmd_wasm_export_vgm(const char *text,
-																			const char *base_dir,
-																			const char *out_path)
-{
-	g_last_error.clear();
-
-	if (!text || !base_dir || !out_path)
-	{
-		set_error("invalid input");
-		return 1;
-	}
-
-	return run([&] { export_vgm(mml_text(text, base_dir), out_path); });
+	return static_cast<int32_t>(find_cursor_tick(*g_compiled.song, g_compiled.lines, line, col));
 }
 
 extern "C" void ctrmml_cmd_wasm_set_ym2612_chip_type(int chip_type)
 {
-	g_ym2612_chip_type = chip_type == static_cast<int>(Ym2612ChipType::Ym3438)
-			? Ym2612ChipType::Ym3438
-			: Ym2612ChipType::Ym2612;
+	g_ym2612_chip_type = ym2612_chip_type(chip_type);
 }
 
-extern "C" int ctrmml_cmd_wasm_export_wav(const char *text,
-																			const char *base_dir,
-																			const char *out_path)
+extern "C" int ctrmml_cmd_wasm_export_vgm(const char *text, const char *base_dir, const char *out_path)
 {
-	g_last_error.clear();
-
-	if (!text || !base_dir || !out_path)
-	{
-		set_error("invalid input");
-		return 1;
-	}
-
-	return run([&] { export_wav(mml_text(text, base_dir), out_path, g_ym2612_chip_type); });
+	return run([&] {
+		require(out_path);
+		export_vgm(editor_text(text, base_dir), out_path);
+	});
 }
 
-extern "C" int ctrmml_cmd_wasm_quickrom(const char **input_paths,
-																				int count,
-																				const char *out_path)
+extern "C" int ctrmml_cmd_wasm_export_wav(const char *text, const char *base_dir, const char *out_path)
 {
-	if (!input_paths || count <= 0 || !out_path)
-	{
-		set_error("invalid input");
-		return 1;
-	}
+	return run([&] {
+		require(out_path);
+		export_wav(editor_text(text, base_dir), out_path, g_ym2612_chip_type);
+	});
+}
 
-	std::vector<std::string> inputs;
-	if (!populate_inputs(inputs, input_paths, count))
-		return 1;
-	return run([&] { g_quickrom_info = format_rom_summary(build_rom(inputs, out_path)); });
+extern "C" int ctrmml_cmd_wasm_quickrom(const char **input_paths, int count, const char *out_path)
+{
+	return run([&] {
+		require(out_path);
+		g_quickrom_info = format_rom_summary(build_rom(input_files(input_paths, count), out_path));
+	});
+}
+
+extern "C" int ctrmml_cmd_wasm_mdslink(const char **input_paths, int count, const char *seq_out,
+		const char *pcm_out, const char *c_header_out, const char *asm_header_out)
+{
+	return run([&] {
+		require(seq_out, pcm_out, c_header_out, asm_header_out);
+		const MdslinkOutput output = link_songs(input_files(input_paths, count));
+		write_mdslink_output(output, {seq_out, pcm_out, asm_header_out, c_header_out});
+		g_mdslink_info = format_mdslink_summary(output);
+	});
 }
 
 extern "C" const char *ctrmml_cmd_wasm_get_quickrom_info()
 {
 	return g_quickrom_info.c_str();
-}
-
-extern "C" int ctrmml_cmd_wasm_mdslink(const char **input_paths,
-																			 int count,
-																			 const char *seq_out,
-																			 const char *pcm_out,
-																			 const char *c_header_out,
-																			 const char *asm_header_out)
-{
-	if (!input_paths || count <= 0 || !seq_out || !pcm_out || !c_header_out || !asm_header_out)
-	{
-		set_error("invalid input");
-		return 1;
-	}
-
-	std::vector<std::string> inputs;
-	if (!populate_inputs(inputs, input_paths, count))
-		return 1;
-	return run([&] {
-		const MdslinkOutput output = link_songs(inputs);
-		write_mdslink_output(output, {seq_out, pcm_out, asm_header_out, c_header_out});
-		g_mdslink_info = format_mdslink_summary(output);
-	});
 }
 
 extern "C" const char *ctrmml_cmd_wasm_get_mdslink_info()
@@ -300,21 +227,11 @@ extern "C" const char *ctrmml_cmd_wasm_get_last_error()
 	return g_last_error.c_str();
 }
 
-// ---------------------------------------------------------------------------
-// Track data (JSON) — for piano roll / visualization
-// ---------------------------------------------------------------------------
-
 extern "C" const char *ctrmml_cmd_wasm_get_track_data_json()
 {
-	if (!g_compile.song)
-	{
-		g_track_json = R"({"ppqn":0,"tracks":[]})";
-		return g_track_json.c_str();
-	}
-
 	JsonWriter json;
-	json.begin_object().field("ppqn", g_compile.song->get_ppqn()).begin_array("tracks");
-	for (const auto &[track_id, info] : g_compile.tracks)
+	json.begin_object().field("ppqn", g_compiled.song ? g_compiled.song->get_ppqn() : 0).begin_array("tracks");
+	for (const auto &[track_id, info] : g_compiled.tracks)
 	{
 		json.begin_object()
 				.field("id", track_id)
@@ -341,327 +258,35 @@ extern "C" const char *ctrmml_cmd_wasm_get_track_data_json()
 		}
 		json.end_array().end_object();
 	}
-	g_track_json = json.end_array().end_object().str();
-	return g_track_json.c_str();
-}
-
-// ---------------------------------------------------------------------------
-// Cursor channel info (JSON) — instrument data at cursor position
-// ---------------------------------------------------------------------------
-
-namespace
-{
-	// Map YM2612 register address → FM data_bank byte index.
-	// data_bank physical order: i=0:OP1, i=1:OP3, i=2:OP2, i=3:OP4
-	// Register offsets:  +0=OP1, +4=OP3, +8=OP2, +C=OP4
-	int fm_reg_to_data_index(uint8_t reg)
-	{
-		// TL uses special MDSDRV addresses: 0xfc=OP1, 0xfd=OP3, 0xfe=OP2,
-		// 0xff=OP4 → data[24..27] in the same physical order
-		if (reg >= 0xfc)
-			return 24 + (reg - 0xfc);
-		// FB/ALG: 0xB0 → data[28]
-		if (reg == 0xb0)
-			return 28;
-		// DT/MUL 0x30..0x3C → data[0..3], then KS/AR 0x50, AM/DR 0x60,
-		// SR 0x70, SL/RR 0x80 and SSG-EG 0x90 → data[4..23]
-		const int row = reg >> 4;
-		if ((row != 0x3 && (row < 0x5 || row > 0x9)) || (reg & 0x0f) > 0x0c)
-			return -1;
-		return (row == 0x3 ? 0 : (row - 0x4) * 4) + ((reg >> 2) & 3);
-	}
-
-	const char *instrument_type_name(MDSDRV_Data::InstrumentType type)
-	{
-		switch (type)
-		{
-		case MDSDRV_Data::INS_FM:  return "fm";
-		case MDSDRV_Data::INS_PSG: return "psg";
-		case MDSDRV_Data::INS_PCM: return "pcm";
-		default: return "unknown";
-		}
-	}
-
-	void write_data(JsonWriter &json, const std::vector<uint8_t> &data)
-	{
-		json.begin_array("data");
-		for (uint8_t byte : data)
-			json.value(byte);
-		json.end_array();
-	}
-
-	struct TrackEventRange
-	{
-		unsigned long before_line;  // events added by the lines before the cursor line
-		unsigned long through_line; // the same plus those added by the cursor line
-	};
-
-	// CompileLineMap holds each track's event count after a line was read, for
-	// the lines that added to that track.
-	TrackEventRange track_events_around_line(const CompileLineMap &lines, int line, uint16_t track_id)
-	{
-		TrackEventRange range{0, 0};
-		auto line_it = lines.lower_bound(line);
-		for (auto prev = std::make_reverse_iterator(line_it); prev != lines.rend(); ++prev)
-		{
-			auto track_it = prev->second.find(track_id);
-			if (track_it != prev->second.end())
-			{
-				range.before_line = track_it->second;
-				break;
-			}
-		}
-		range.through_line = range.before_line;
-		if (line_it != lines.end() && line_it->first == line)
-		{
-			auto track_it = line_it->second.find(track_id);
-			if (track_it != line_it->second.end())
-				range.through_line = track_it->second;
-		}
-		return range;
-	}
+	return return_json(json.end_array().end_object().str());
 }
 
 extern "C" const char *ctrmml_cmd_wasm_find_cursor_channel_json(uint32_t line, uint32_t col)
 {
-	const MDSDRV_Data *ins_data = instrument_data();
-	if (!g_compile.song || !ins_data)
-	{
-		g_channel_json = "null";
-		return g_channel_json.c_str();
-	}
-
-	// Find which track(s) have content on this line
-	auto line_it = g_compile.lines.find(static_cast<int>(line));
-	if (line_it == g_compile.lines.end())
-	{
-		g_channel_json = "null";
-		return g_channel_json.c_str();
-	}
-
-	const auto &line_map = line_it->second;
-	int best_track_id = -1;
-
-	// For chord-split syntax like `ABCD {c/f/a+/>d+}`, multiple tracks share
-	// the same source line but each NOTE event has its own column. Pick the
-	// track whose latest event on this line has the largest column not past
-	// the cursor. line_map[line][track] is the event count AFTER parsing
-	// this line, so iterate [0, end) and filter by reference line == cursor.
-	int best_event_col = -1;
-	for (const auto &[track_id, end_pos] : line_map)
-	{
-		if (track_id >= kChannelTrackCount)
-			continue;
-		try
-		{
-			Track &track = g_compile.song->get_track(track_id);
-			for (unsigned long i = 0; i < end_pos; ++i)
-			{
-				Event &event = track.get_event(i);
-				auto ref = event.reference;
-				if (!ref)
-					continue;
-				if (ref->get_line() != static_cast<int>(line))
-					continue;
-				int ev_col = ref->get_column();
-				if (ev_col > static_cast<int>(col))
-					continue;
-				if (ev_col > best_event_col)
-				{
-					best_event_col = ev_col;
-					best_track_id = static_cast<int>(track_id);
-				}
-			}
-		}
-		catch (std::exception &)
-		{
-		}
-	}
-
-	// Fall back to the first track on the line when no event matched
-	// (e.g. cursor is before any chord slot or in leading whitespace).
-	if (best_track_id < 0)
-	{
-		for (const auto &[track_id, end_pos] : line_map)
-		{
-			if (track_id >= kChannelTrackCount)
-				continue;
-			best_track_id = track_id;
-			break;
-		}
-	}
-
-	if (best_track_id < 0)
-	{
-		g_channel_json = "null";
-		return g_channel_json.c_str();
-	}
-
-	const auto range = track_events_around_line(g_compile.lines, static_cast<int>(line),
-			static_cast<uint16_t>(best_track_id));
-	auto is_before_cursor = [&](const Event &event) {
-		const auto &ref = event.reference;
-		return ref && (ref->get_line() < static_cast<int>(line) ||
-				(ref->get_line() == static_cast<int>(line) && ref->get_column() < static_cast<int>(col)));
-	};
-
-	// Scan raw Track events to find:
-	// - active instrument (last Event::INS) and last note (Event::NOTE), from
-	//   earlier lines and from the cursor line before the cursor column
-	// - FM register overrides (Event::PLATFORM) and fm3 flags, likewise
-	const auto &ins_type_map = ins_data->get_ins_type_map();
-	const auto &env_map = ins_data->get_envelope_map_view();
-	const auto &data_bank = ins_data->get_data_bank();
-
-	uint16_t ins_id = 0;
-	int fm3_flags = -1;
-	int last_note = -1;
-	std::vector<uint8_t> effective_data;
-
-	struct FmOverride { uint8_t reg; int value; bool relative; };
-	std::vector<FmOverride> pending_overrides;
-
-	try
-	{
-		Track &track = g_compile.song->get_track(best_track_id);
-
-		for (unsigned long i = 0; i < range.through_line; ++i)
-		{
-			Event &event = track.get_event(i);
-			bool before_cursor_line = (i < range.before_line);
-
-			if (event.type == Event::NOTE)
-			{
-				if (before_cursor_line || is_before_cursor(event))
-					last_note = event.param;
-			}
-			else if (event.type == Event::INS)
-			{
-				if (before_cursor_line || is_before_cursor(event))
-				{
-					ins_id = static_cast<uint16_t>(event.param);
-					pending_overrides.clear();
-				}
-			}
-			else if (event.type == Event::PLATFORM && (before_cursor_line || is_before_cursor(event)))
-			{
-				try
-				{
-					Tag &cmd = g_compile.song->get_platform_command(event.param);
-					if (cmd.empty()) continue;
-					const std::string &cmd_name = cmd[0];
-
-					if (iequal(cmd_name, "fm3") && cmd.size() >= 2)
-					{
-						fm3_flags = static_cast<int>(
-							0x80 | ((std::strtol(cmd[1].c_str(), nullptr, 2) ^ 0x0f) & 0x0f));
-						continue;
-					}
-
-					if (cmd.size() < 2) continue;
-					uint8_t reg = MDSDRV_get_register(cmd_name);
-					if (reg == 0) continue;
-
-					int value = std::strtol(cmd[1].c_str(), nullptr, 0);
-					bool relative = (reg >= 0xfc) && (cmd[1][0] == '+' || cmd[1][0] == '-');
-					pending_overrides.push_back({reg, value, relative});
-				}
-				catch (std::exception &)
-				{
-					continue;
-				}
-			}
-		}
-	}
-	catch (std::exception &)
-	{
-		// Track access failed
-	}
-
-	// Look up instrument type
-	auto type_it = ins_type_map.find(ins_id);
-	if (type_it == ins_type_map.end())
-	{
-		g_channel_json = "null";
-		return g_channel_json.c_str();
-	}
-
-	// Copy base instrument data and apply overrides
-	auto env_it = env_map.find(ins_id);
-	if (env_it != env_map.end() &&
-		env_it->second >= 0 &&
-		static_cast<size_t>(env_it->second) < data_bank.size())
-	{
-		effective_data = data_bank[env_it->second];
-	}
-
-	if (type_it->second == MDSDRV_Data::INS_FM && !effective_data.empty())
-	{
-		for (const auto &ov : pending_overrides)
-		{
-			int data_idx = fm_reg_to_data_index(ov.reg);
-			if (data_idx < 0 || static_cast<size_t>(data_idx) >= effective_data.size())
-				continue;
-			if (ov.relative)
-			{
-				int cur = effective_data[data_idx];
-				effective_data[data_idx] = static_cast<uint8_t>(
-					std::max(0, std::min(127, cur + ov.value)));
-			}
-			else
-			{
-				effective_data[data_idx] = static_cast<uint8_t>(ov.value);
-			}
-		}
-	}
+	const MDSDRV_Data *data = instruments();
+	const auto cursor = data
+			? find_cursor_instrument(*g_compiled.song, g_compiled.lines, *data, line, col)
+			: std::nullopt;
+	if (!cursor)
+		return return_json("null");
 
 	JsonWriter json;
-	json.begin_object()
-			.field("track_id", best_track_id)
-			.field("instrument_id", ins_id)
-			.field("instrument_type", instrument_type_name(type_it->second));
-	if (!effective_data.empty())
-		write_data(json, effective_data);
-	if (fm3_flags >= 0)
-		json.field("fm3_flags", fm3_flags);
-	// The octave of the last note, or that of MML o6 before any note.
-	json.field("octave", last_note >= 0 ? last_note / 12 : 5);
-	g_channel_json = json.end_object().str();
-	return g_channel_json.c_str();
+	json.begin_object().field("track_id", cursor->track_id).field("instrument_id", cursor->instrument_id);
+	write_instrument(json, cursor->instrument);
+	if (cursor->fm3_flags)
+		json.field("fm3_flags", *cursor->fm3_flags);
+	json.field("octave", cursor->octave);
+	return return_json(json.end_object().str());
 }
-
-// ---------------------------------------------------------------------------
-// Instrument data lookup by ID
-// ---------------------------------------------------------------------------
-
-namespace { std::string g_ins_json; }
 
 extern "C" const char *ctrmml_cmd_wasm_get_instrument_data_json(uint16_t ins_id)
 {
-	const MDSDRV_Data *ins_data = instrument_data();
-	if (!ins_data)
-	{
-		g_ins_json = "null";
-		return g_ins_json.c_str();
-	}
-
-	const auto &type_map = ins_data->get_ins_type_map();
-	auto type_it = type_map.find(ins_id);
-	if (type_it == type_map.end())
-	{
-		g_ins_json = "null";
-		return g_ins_json.c_str();
-	}
-
-	const auto &env_map = ins_data->get_envelope_map_view();
-	const auto &data_bank = ins_data->get_data_bank();
-	auto env_it = env_map.find(ins_id);
-
+	const MDSDRV_Data *data = instruments();
+	const auto instrument = data ? find_instrument(*data, ins_id) : std::nullopt;
+	if (!instrument)
+		return return_json("null");
 	JsonWriter json;
-	json.begin_object().field("instrument_type", instrument_type_name(type_it->second));
-	if (env_it != env_map.end() && env_it->second >= 0 &&
-		static_cast<size_t>(env_it->second) < data_bank.size())
-		write_data(json, data_bank[env_it->second]);
-	g_ins_json = json.end_object().str();
-	return g_ins_json.c_str();
+	json.begin_object();
+	write_instrument(json, *instrument);
+	return return_json(json.end_object().str());
 }
