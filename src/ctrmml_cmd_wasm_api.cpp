@@ -275,7 +275,6 @@ extern "C" const char *ctrmml_cmd_wasm_find_cursor_channel_json(uint32_t line, u
 	write_instrument(json, cursor->instrument);
 	if (cursor->fm3_flags)
 		json.field("fm3_flags", *cursor->fm3_flags);
-	json.field("octave", cursor->octave);
 	return return_json(json.end_object().str());
 }
 

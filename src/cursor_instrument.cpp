@@ -8,8 +8,6 @@
 
 namespace
 {
-	constexpr int kDefaultOctave = 5;
-
 	// The byte of an FM instrument that an YM2612 register of channel 1 sets,
 	// with the addresses of MDSDRV for TL (0xfc-0xff). Both have the operators
 	// in the order 1, 3, 2, 4.
@@ -96,7 +94,6 @@ std::optional<CursorInstrument> find_cursor_instrument(
 
 	CursorInstrument result;
 	result.track_id = track_id;
-	result.octave = kDefaultOctave;
 	// A macro starts with the instrument of its caller, which is not known here.
 	auto instrument = track_id < kChannelTrackCount ? find_instrument(data, 0) : std::nullopt;
 	Track &track = song.get_track(track_id);
@@ -107,11 +104,7 @@ std::optional<CursorInstrument> find_cursor_instrument(
 		if (!ref || static_cast<int>(ref->get_line()) > line
 				|| (static_cast<int>(ref->get_line()) == line && static_cast<int>(ref->get_column()) >= col))
 			continue;
-		if (event.type == Event::NOTE)
-		{
-			result.octave = event.param >= 0 ? event.param / 12 : kDefaultOctave;
-		}
-		else if (event.type == Event::INS)
+		if (event.type == Event::INS)
 		{
 			result.instrument_id = static_cast<uint16_t>(event.param);
 			instrument = find_instrument(data, result.instrument_id);

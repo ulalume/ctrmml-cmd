@@ -22,7 +22,6 @@ struct CursorInstrument
 	uint16_t instrument_id = 0;
 	InstrumentData instrument; //!< With the FM registers that the song wrote after `@`.
 	std::optional<int> fm3_flags; //!< 0x80 and the operators that `fm3` leaves out.
-	int octave = 0; //!< Of the last note, or that of MML o6 before any.
 };
 
 std::optional<InstrumentData> find_instrument(const MDSDRV_Data &data, uint16_t id);
