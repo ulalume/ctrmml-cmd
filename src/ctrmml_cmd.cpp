@@ -211,9 +211,9 @@ namespace
 				warning.message = message;
 				warning.path = path.empty() ? fallback_path : path;
 				warning.line = line_no;
-				// operator<< outputs 0-indexed column, but the parser has already
-				// advanced past the character, so the value is effectively 1-indexed.
-				warning.col = col;
+				// ctrmml prints a 0-based column, which the parser has advanced past
+				// the character except for the end of a PSG envelope.
+				warning.col = message.rfind("PSG envelope", 0) == 0 ? col + 1 : col;
 				warnings.push_back(warning);
 				skip_next = true;
 				continue;

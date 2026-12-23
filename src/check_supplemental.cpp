@@ -133,6 +133,8 @@ void tokenize_tag_values(TagDefinition &tag,
 		}
 
 		char separator = text[next];
+		if (separator == ';')
+			text = text.substr(0, next);
 		if (separator == '"' && next == i)
 		{
 			size_t j = i + 1;

@@ -1,5 +1,6 @@
 #include "mml_compile.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -9,27 +10,6 @@
 
 namespace
 {
-	std::string tabs_to_spaces(const std::string &str)
-	{
-		const unsigned int tabstop = 4;
-		std::string out;
-		for (char c : str)
-		{
-			if (c == '\t')
-			{
-				do
-				{
-					out.push_back(' ');
-				} while (out.size() % tabstop != 0);
-			}
-			else
-			{
-				out.push_back(c);
-			}
-		}
-		return out;
-	}
-
 	std::string format_input_error(InputError &e, const std::string &filename)
 	{
 		auto ref = e.get_reference();
@@ -85,7 +65,9 @@ CompileResult compile_mml_internal(std::istream &in, const std::string &base_pat
 			{
 				if (!line.empty() && line.back() == '\r')
 					line.pop_back();
-				input.read_line(tabs_to_spaces(line), line_no);
+				// One column per character, so that positions match the source.
+				std::replace(line.begin(), line.end(), '\t', ' ');
+				input.read_line(line, line_no);
 				lines->insert({line_no, input.get_track_map()});
 			}
 			catch (InputError &e)

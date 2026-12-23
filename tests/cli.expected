@@ -25,6 +25,11 @@ $ ctrmml-cmd check --json note_range_direct_macro.mml
 $ ctrmml-cmd check --json syntax_error.mml
 {"ok":false,"errors":[{"message":"unknown MML command","path":"syntax_error.mml","line":2,"col":13,"length":0,"code":"parse_error"}],"warnings":[]}
 exit code 1
+$ ctrmml-cmd check --json syntax_error_tabs.mml
+{"ok":false,"errors":[{"message":"unknown MML command","path":"syntax_error_tabs.mml","line":2,"col":11,"length":0,"code":"parse_error"}],"warnings":[]}
+exit code 1
+$ ctrmml-cmd check --json positions.mml
+{"ok":true,"errors":[],"warnings":[{"message":"PSG envelope ends without '/': note will cut when the envelope finishes","path":"<dir>/positions.mml","line":8,"col":4,"length":0,"code":"parse_warning"}]}
 $ ctrmml-cmd check channel_pan_clear.mml
 $ ctrmml-cmd check channel_direct_psg.mml
 stderr: Playback error: :2:6: Panning not supported for PSG channels
@@ -51,6 +56,21 @@ $ ctrmml-cmd find-cursor-tick syntax_error.mml
 exit code 1
 $ ctrmml-cmd find-cursor-tick --stdin --path
 {"cursor_tick":0,"ppqn":24}
+$ ctrmml-cmd find-cursor-tick --line 8 --col 11 positions.mml
+{"cursor_tick":48,"ppqn":24}
+stderr: :8:3: PSG envelope ends without '/': note will cut when the envelope finishes
+stderr: @2 psg 15 14
+$ ctrmml-cmd find-cursor-tick --line 3x --col two positions.mml
+stderr: Usage:
+stderr:   ctrmml-cmd play <file> [--start line:col] [--follow] [--chip-type ym2612|ym3438]
+stderr:   ctrmml-cmd play --stdin --path <path> [--follow] [--hot-reload]
+stderr:   ctrmml-cmd stop
+stderr:   ctrmml-cmd check [--json] <file>
+stderr:   ctrmml-cmd find-cursor-tick [--stdin --path <path>] [--line N --col M] <file>
+stderr:   ctrmml-cmd mdslink [options] <input files...>
+stderr:   ctrmml-cmd quickrom [--out rom.bin] <input files...>
+stderr:   ctrmml-cmd export <file> --vgm|--wav [--out path] [--chip-type ym2612|ym3438]
+exit code 1
 $ ctrmml-cmd find-cursor-tick --line 3
 {"error":"no input file"}
 exit code 1

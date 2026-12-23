@@ -142,7 +142,8 @@ namespace
 				"A @1 c d e\n"  // line 16
 				"A @2 f g a\n"  // line 17
 				"B @1 c d @3 e\n"  // line 18
-				"C @1 'tl1 20' c 'tl1 40' d\n"; // line 19
+				"C @1 'tl1 20' c 'tl1 40' d\n" // line 19
+				"C 'FM3 0011' @2 'tl1 0x15' d\n"; // line 20
 		if (ctrmml_cmd_wasm_compile(text.c_str(), dir.string().c_str()) != 0)
 		{
 			std::cerr << "cursor channel compile failed: " << ctrmml_cmd_wasm_get_compile_error() << '\n';
@@ -155,6 +156,14 @@ namespace
 		ok &= expect_cursor_instrument(18, 13, 3);
 		ok &= expect_cursor_op1_tl(19, 16, 20);
 		ok &= expect_cursor_op1_tl(19, 26, 40);
+		ok &= expect_cursor_op1_tl(20, 29, 0x15);
+		// The flags are the operators that fm3 leaves out, and stay when the instrument changes.
+		const std::string json = ctrmml_cmd_wasm_find_cursor_channel_json(20, 29);
+		if (json.find("\"fm3_flags\":140") == std::string::npos)
+		{
+			std::cerr << "expected fm3_flags 140, got " << json << '\n';
+			ok = false;
+		}
 		return ok;
 	}
 
