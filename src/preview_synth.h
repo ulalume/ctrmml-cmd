@@ -53,6 +53,7 @@ private:
 	struct FmVoice
 	{
 		bool active = false; //!< Also after note off, until the voice is reused.
+		bool held = false;
 		uint8_t midi_note = 0;
 		uint32_t age = 0;
 	};

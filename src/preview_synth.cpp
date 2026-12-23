@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <tuple>
+#include <utility>
 
 namespace
 {
@@ -159,14 +160,14 @@ void PreviewSynth::start_fm_note(uint8_t midi_note, uint8_t attenuation)
 		if (fm_voices[ch].active && fm_voices[ch].midi_note == midi_note)
 		{
 			key_fm(ch, 0);
-			fm_voices[ch].active = false;
+			fm_voices[ch].active = fm_voices[ch].held = false;
 		}
 	}
 	FmVoice *voice = &fm_voices[0];
 	if (!mono)
 	{
 		voice = std::min_element(std::begin(fm_voices), std::end(fm_voices), [](const FmVoice &a, const FmVoice &b) {
-			return std::tie(a.active, a.age) < std::tie(b.active, b.age);
+			return std::tie(a.held, a.active, a.age) < std::tie(b.held, b.active, b.age);
 		});
 	}
 	const int ch = static_cast<int>(voice - fm_voices);
@@ -176,7 +177,7 @@ void PreviewSynth::start_fm_note(uint8_t midi_note, uint8_t attenuation)
 		if (mono)
 			held_notes.reset(voice->midi_note);
 	}
-	*voice = {true, midi_note, ++fm_note_count};
+	*voice = {true, true, midi_note, ++fm_note_count};
 
 	const int transpose = (fm_instrument[29] >> 1) - 24;
 	const int note = std::clamp(midi_note + transpose, 0, kHighestNote);
@@ -226,9 +227,13 @@ void PreviewSynth::start_psg_note(uint8_t midi_note)
 				psg_voices[i].active = false;
 			}
 		}
-		const PsgVoice *free = std::find_if(psg_voices, psg_voices + kNoiseChannel,
-				[](const PsgVoice &voice) { return !voice.active; });
-		ch = mono || free == psg_voices + kNoiseChannel ? 0 : static_cast<int>(free - psg_voices);
+		// An idle channel, or else one with a released note, or else channel 0.
+		const auto is_held = [](const PsgVoice &voice) { return voice.active && !voice.released; };
+		const PsgVoice *next = std::min_element(psg_voices, psg_voices + kNoiseChannel,
+				[&](const PsgVoice &a, const PsgVoice &b) {
+					return std::make_pair(is_held(a), a.active) < std::make_pair(is_held(b), b.active);
+				});
+		ch = mono ? 0 : static_cast<int>(next - psg_voices);
 		if (mono && psg_voices[ch].active)
 			held_notes.reset(psg_voices[ch].midi_note);
 		set_psg_pitch(ch, midi_note);
@@ -303,6 +308,7 @@ void PreviewSynth::note_off(uint8_t midi_note)
 			if (!fm_voices[ch].active || fm_voices[ch].midi_note != midi_note)
 				continue;
 			key_fm(ch, 0);
+			fm_voices[ch].held = false;
 			if (ch == 0)
 				fm_key_on_pending = false;
 		}

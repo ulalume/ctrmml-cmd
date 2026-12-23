@@ -213,6 +213,37 @@ namespace
 		return ok;
 	}
 
+	// Holds a note and plays more short ones than there are voices.
+	bool test_preview_held_note(PreviewSynth::Mode mode)
+	{
+		std::vector<uint8_t> fm(30, 0);
+		for (int op = 0; op < 4; op++)
+		{
+			fm[op] = 0x01;      // MUL
+			fm[4 + op] = 0x1f;  // AR
+			fm[16 + op] = 0x0f; // RR
+		}
+		fm[28] = 0x07;
+		fm[29] = 24 << 1;
+		// Holds until key off, then takes 15 frames to end.
+		const std::vector<uint8_t> psg = {0x10, 0x01, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x00};
+		PreviewSynth preview(kSampleRate, Ym2612ChipType::Ym2612);
+		preview.load_fm(fm.data(), static_cast<int>(fm.size()));
+		preview.load_psg(psg.data(), static_cast<int>(psg.size()));
+		preview.set_mode(mode);
+		preview.note_on(48, 100);
+		preview_span(preview, 1000);
+		for (uint8_t note = 60; note < 68; note++)
+		{
+			preview.note_on(note, 100);
+			preview_span(preview, 1000);
+			preview.note_off(note);
+			preview_span(preview, 1000);
+		}
+		preview_span(preview, kSampleRate / 2);
+		return check(preview_span(preview, kSampleRate / 10) > 1000, "short preview notes should not cut a held one");
+	}
+
 	bool test_preview_psg_envelope_rate()
 	{
 		// Full volume for 30 frames, half a second.
@@ -241,5 +272,7 @@ int main()
 	ok &= test_device_lowpass();
 	ok &= test_preview_psg_envelope_end();
 	ok &= test_preview_psg_envelope_rate();
+	ok &= test_preview_held_note(PreviewSynth::Mode::Fm);
+	ok &= test_preview_held_note(PreviewSynth::Mode::PsgTone);
 	return ok ? 0 : 1;
 }
