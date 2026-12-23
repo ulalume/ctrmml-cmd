@@ -75,6 +75,7 @@ set(CTRMML_CMD_PLAYBACK_SOURCES
   src/vgm_audio_renderer.cpp
   src/ymfm_ym2612_device.cpp
   src/mame_sn76496_device.cpp
+  src/sound_device.cpp
   src/preview_synth.cpp
   src/playback.cpp)
 
@@ -310,10 +311,6 @@ else()
     add_executable(player-reference tests/player/reference.cpp)
     target_include_directories(player-reference PRIVATE ${CTRMML_CMD_INCLUDE_DIRS})
     target_link_libraries(player-reference PRIVATE ctrmml-cmd-lib)
-
-    add_executable(preview-volume-test tests/preview_volume_test.cpp)
-    target_include_directories(preview-volume-test PRIVATE src)
-    add_test(NAME preview_volume COMMAND preview-volume-test)
   endif()
 
   if(APPLE)

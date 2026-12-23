@@ -154,7 +154,7 @@ PLAYER_EXPORT(preview_load_psg) void preview_load_psg(const uint8_t *data, int l
 PLAYER_EXPORT(preview_set_mode) void preview_set_mode(int mode)
 {
 	if (PreviewSynth *preview = g_playback.preview())
-		preview->set_mode(mode);
+		preview->set_mode(static_cast<PreviewSynth::Mode>(mode));
 }
 
 PLAYER_EXPORT(preview_note_on) void preview_note_on(uint8_t midi_note, uint8_t velocity)

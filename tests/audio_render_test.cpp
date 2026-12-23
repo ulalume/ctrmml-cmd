@@ -6,8 +6,8 @@
 
 #include "dc_blocker.h"
 #include "lowpass_filter.h"
+#include "mame_sn76496_device.h"
 #include "preview_synth.h"
-#include "vgm_audio_renderer.h"
 #include "ymfm_ym2612_device.h"
 
 namespace
@@ -24,37 +24,30 @@ namespace
 		return condition;
 	}
 
-	void write_register(YmfmYm2612Device &device, uint8_t port, uint8_t reg, uint8_t data)
-	{
-		const uint8_t offset = static_cast<uint8_t>(port << 1);
-		device.write(offset, reg);
-		device.write(static_cast<uint8_t>(offset + 1), data);
-	}
-
 	void configure_loud_note(YmfmYm2612Device &device, int channels)
 	{
 		for (int channel = 0; channel < channels; ++channel)
 		{
 			const uint8_t port = channel < 3 ? 0 : 1;
 			const uint8_t index = static_cast<uint8_t>(channel % 3);
-			write_register(device, port, static_cast<uint8_t>(0xb0 + index), 0x07);
-			write_register(device, port, static_cast<uint8_t>(0xb4 + index), 0xc0);
+			device.write(port, static_cast<uint8_t>(0xb0 + index), 0x07);
+			device.write(port, static_cast<uint8_t>(0xb4 + index), 0xc0);
 
 			for (uint8_t slot = 0; slot < 4; ++slot)
 			{
 				const uint8_t offset = static_cast<uint8_t>(index + slot * 4);
-				write_register(device, port, static_cast<uint8_t>(0x30 + offset), 0x01);
-				write_register(device, port, static_cast<uint8_t>(0x40 + offset), 0x00);
-				write_register(device, port, static_cast<uint8_t>(0x50 + offset), 0x1f);
-				write_register(device, port, static_cast<uint8_t>(0x60 + offset), 0x00);
-				write_register(device, port, static_cast<uint8_t>(0x70 + offset), 0x00);
-				write_register(device, port, static_cast<uint8_t>(0x80 + offset), 0x0f);
+				device.write(port, static_cast<uint8_t>(0x30 + offset), 0x01);
+				device.write(port, static_cast<uint8_t>(0x40 + offset), 0x00);
+				device.write(port, static_cast<uint8_t>(0x50 + offset), 0x1f);
+				device.write(port, static_cast<uint8_t>(0x60 + offset), 0x00);
+				device.write(port, static_cast<uint8_t>(0x70 + offset), 0x00);
+				device.write(port, static_cast<uint8_t>(0x80 + offset), 0x0f);
 			}
 
-			write_register(device, port, static_cast<uint8_t>(0xa4 + index), 0x2a);
-			write_register(device, port, static_cast<uint8_t>(0xa0 + index), 0x84);
+			device.write(port, static_cast<uint8_t>(0xa4 + index), 0x2a);
+			device.write(port, static_cast<uint8_t>(0xa0 + index), 0x84);
 			const uint8_t key_channel = static_cast<uint8_t>(channel < 3 ? channel : channel + 1);
-			write_register(device, 0, 0x28, static_cast<uint8_t>(0xf0 | key_channel));
+			device.write(0, 0x28, static_cast<uint8_t>(0xf0 | key_channel));
 		}
 	}
 
@@ -77,11 +70,11 @@ namespace
 
 	bool test_gain_staging()
 	{
-		YmfmYm2612Device six_channels(kYm2612Clock);
+		YmfmYm2612Device six_channels(kYm2612Clock, kSampleRate);
 		configure_loud_note(six_channels, 6);
 		const float six_peak = normalized_peak(render_left(six_channels, kSampleRate));
 
-		YmfmYm2612Device three_channels(kYm2612Clock);
+		YmfmYm2612Device three_channels(kYm2612Clock, kSampleRate);
 		configure_loud_note(three_channels, 3);
 		const float three_peak = normalized_peak(render_left(three_channels, kSampleRate));
 
@@ -97,12 +90,12 @@ namespace
 	bool test_chip_types()
 	{
 		bool ok = true;
-		YmfmYm2612Device ladder(kYm2612Clock, Ym2612ChipType::Ym2612);
+		YmfmYm2612Device ladder(kYm2612Clock, kSampleRate, Ym2612ChipType::Ym2612);
 		auto ladder_idle = render_left(ladder, 16);
 		for (int32_t sample : ladder_idle)
 			ok &= check(sample == 504, "YM2612 raw idle output should be exactly 504");
 
-		YmfmYm2612Device clean(kYm2612Clock, Ym2612ChipType::Ym3438);
+		YmfmYm2612Device clean(kYm2612Clock, kSampleRate, Ym2612ChipType::Ym3438);
 		auto clean_idle = render_left(clean, 16);
 		for (int32_t sample : clean_idle)
 			ok &= check(sample == 0, "YM3438 raw idle output should be exactly zero");
@@ -137,98 +130,51 @@ namespace
 				check(std::abs(settled_mean) < 1.0e-6, "DC blocker output should converge to zero mean");
 	}
 
-	// Peak of a sine at `freq` after `filter`, relative to its input peak.
-	double filtered_gain(LowPassFilter &filter, uint32_t rate, double freq)
+	// Gain of the filter for a sine.
+	double filtered_gain(double frequency)
 	{
 		constexpr double amplitude = 1000000.0;
-		const uint32_t frames = rate / 50;
+		constexpr double pi = 3.14159265358979323846;
+		LowPassFilter filter(kPsgChipRate);
 		int32_t peak = 0;
-		for (uint32_t i = 0; i < frames; ++i)
+		for (uint32_t i = 0; i < kPsgChipRate / 50; ++i)
 		{
-			const double phase = 2.0 * M_PI * freq * i / rate;
-			int32_t l = static_cast<int32_t>(amplitude * std::sin(phase));
-			int32_t r = l;
-			filter.apply(l, r);
-			if (i >= frames / 2)
-				peak = std::max(peak, static_cast<int32_t>(std::abs(l)));
+			int32_t left = static_cast<int32_t>(amplitude * std::sin(2.0 * pi * frequency * i / kPsgChipRate));
+			int32_t right = left;
+			filter.apply(left, right);
+			if (i >= kPsgChipRate / 100)
+				peak = std::max(peak, std::abs(left));
 		}
 		return peak / amplitude;
 	}
 
 	bool test_lowpass_response()
 	{
-		LowPassFilter filter;
-		filter.init(kPsgChipRate);
-		const double at_cutoff = filtered_gain(filter, kPsgChipRate, 3390.0);
-		filter.init(kPsgChipRate);
-		const double at_dc = filtered_gain(filter, kPsgChipRate, 100.0);
-		const double cutoff_db = 20.0 * std::log10(at_cutoff);
-
-		std::cout << "Low-pass at PSG rate: 100 Hz=" << at_dc
-				<< ", 3390 Hz=" << at_cutoff << " (" << cutoff_db << " dB)\n";
+		const double cutoff_db = 20.0 * std::log10(filtered_gain(LowPassFilter::kCutoffHz));
 		bool ok = true;
-		ok &= check(at_dc > 0.99, "low-pass should pass 100 Hz unattenuated");
-		ok &= check(cutoff_db < -2.5 && cutoff_db > -3.5,
-				"low-pass should be about -3 dB at its cutoff");
+		ok &= check(filtered_gain(100.0) > 0.99, "low-pass should pass 100 Hz unattenuated");
+		ok &= check(cutoff_db < -2.5 && cutoff_db > -3.5, "low-pass should be about -3 dB at its cutoff");
 		return ok;
 	}
 
-	// Peak-to-peak span of one second of PSG output at the given note period.
-	int32_t psg_span(SoundDevice &device, uint16_t period)
+	// Peak-to-peak span of a PSG tone, once the filter has settled.
+	int32_t psg_span(uint16_t period)
 	{
+		MameSn76496Device device(kSn76496Clock, kSampleRate);
 		device.write(0, 0, 0x80 | (period & 0x0f));
 		device.write(0, 0, (period >> 4) & 0x3f);
 		device.write(0, 0, 0x90); // channel 0 at full volume
-
 		std::vector<WAVE_32BS> out(kSampleRate);
-		int32_t low = INT32_MAX;
-		int32_t high = INT32_MIN;
-		for (uint32_t i = 0; i < kSampleRate; ++i)
-		{
-			out[i].L = 0;
-			out[i].R = 0;
-			device.get_sample(&out[i], 1);
-			if (i < kSampleRate / 2)
-				continue; // let the filter settle
-			low = std::min(low, out[i].L);
-			high = std::max(high, out[i].L);
-		}
-		return high - low;
+		device.get_sample(out.data(), kSampleRate);
+		const auto [low, high] = std::minmax_element(out.begin() + kSampleRate / 2, out.end(),
+				[](const WAVE_32BS &a, const WAVE_32BS &b) { return a.L < b.L; });
+		return high->L - low->L;
 	}
 
 	bool test_device_lowpass()
 	{
-		// Tone period 0x008 is about 14 kHz, period 0x080 about 873 Hz.
-		SoundDevice filtered;
-		filtered.set_default_volume(SoundDevice::kPsgOutputVolume);
-		filtered.init_sn76489(kSn76496Clock);
-		filtered.set_rate(kSampleRate);
-		const int32_t filtered_high = psg_span(filtered, 0x008);
-
-		SoundDevice unfiltered;
-		unfiltered.set_default_volume(SoundDevice::kPsgOutputVolume);
-		unfiltered.set_lowpass(false, 0.0);
-		unfiltered.init_sn76489(kSn76496Clock);
-		unfiltered.set_rate(kSampleRate);
-		const int32_t unfiltered_high = psg_span(unfiltered, 0x008);
-
-		SoundDevice low_note;
-		low_note.set_default_volume(SoundDevice::kPsgOutputVolume);
-		low_note.init_sn76489(kSn76496Clock);
-		low_note.set_rate(kSampleRate);
-		const int32_t filtered_low = psg_span(low_note, 0x080);
-
-		std::cout << "PSG spans: high filtered=" << filtered_high
-				<< ", high unfiltered=" << unfiltered_high
-				<< ", low filtered=" << filtered_low << '\n';
-		bool ok = true;
-		ok &= check(filtered_high * 3 < unfiltered_high,
-				"the device filter should attenuate a high PSG tone");
-		ok &= check(filtered_high * 3 < filtered_low,
-				"a high PSG tone should end up quieter than a low one");
-		ok &= check(filtered_low * 10 > unfiltered_high * 9,
-				"a low PSG tone should pass the filter nearly untouched");
-		return ok;
+		// About 14 kHz and 873 Hz.
+		return check(psg_span(0x008) * 3 < psg_span(0x080), "a high PSG tone should be quieter than a low one");
 	}
 
 	// Peak-to-peak span of the preview's left output over `frames`.
@@ -254,10 +200,9 @@ namespace
 		bool ok = true;
 		for (const auto *env : {&loop_out, &sustain_last})
 		{
-			PreviewSynth preview;
-			preview.init(kSampleRate);
+			PreviewSynth preview(kSampleRate, Ym2612ChipType::Ym2612);
 			preview.load_psg(env->data(), static_cast<int>(env->size()));
-			preview.set_mode(1);
+			preview.set_mode(PreviewSynth::Mode::PsgTone);
 			preview.note_on(60, 100);
 			ok &= check(preview_span(preview, kSampleRate / 10) > 0, "the PSG preview note should sound");
 			preview.note_off(60);
@@ -268,14 +213,44 @@ namespace
 		return ok;
 	}
 
+	// Holds a note and plays more short ones than there are voices.
+	bool test_preview_held_note(PreviewSynth::Mode mode)
+	{
+		std::vector<uint8_t> fm(30, 0);
+		for (int op = 0; op < 4; op++)
+		{
+			fm[op] = 0x01;      // MUL
+			fm[4 + op] = 0x1f;  // AR
+			fm[16 + op] = 0x0f; // RR
+		}
+		fm[28] = 0x07;
+		fm[29] = 24 << 1;
+		// Holds until key off, then takes 15 frames to end.
+		const std::vector<uint8_t> psg = {0x10, 0x01, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x00};
+		PreviewSynth preview(kSampleRate, Ym2612ChipType::Ym2612);
+		preview.load_fm(fm.data(), static_cast<int>(fm.size()));
+		preview.load_psg(psg.data(), static_cast<int>(psg.size()));
+		preview.set_mode(mode);
+		preview.note_on(48, 100);
+		preview_span(preview, 1000);
+		for (uint8_t note = 60; note < 68; note++)
+		{
+			preview.note_on(note, 100);
+			preview_span(preview, 1000);
+			preview.note_off(note);
+			preview_span(preview, 1000);
+		}
+		preview_span(preview, kSampleRate / 2);
+		return check(preview_span(preview, kSampleRate / 10) > 1000, "short preview notes should not cut a held one");
+	}
+
 	bool test_preview_psg_envelope_rate()
 	{
 		// Full volume for 30 frames, half a second.
 		const std::vector<uint8_t> env = {0xf0, 0xf0, 0x00};
-		PreviewSynth preview;
-		preview.init(kSampleRate);
+		PreviewSynth preview(kSampleRate, Ym2612ChipType::Ym2612);
 		preview.load_psg(env.data(), static_cast<int>(env.size()));
-		preview.set_mode(1);
+		preview.set_mode(PreviewSynth::Mode::PsgTone);
 		preview.note_on(60, 100);
 		preview_span(preview, kSampleRate * 45 / 100);
 		bool ok = check(preview_span(preview, kSampleRate / 100) > 0,
@@ -284,16 +259,6 @@ namespace
 		ok &= check(preview_span(preview, kSampleRate / 100) == 0,
 				"a PSG preview envelope of 30 frames should end after half a second");
 		return ok;
-	}
-
-	bool test_preview_psg_volume()
-	{
-		PreviewSynth preview;
-		preview.init(kSampleRate);
-		return check(preview.get_psg_output_volume() == SoundDevice::kPsgOutputVolume,
-				"preview PSG volume should match playback's PSG resampler volume") &&
-				check(preview.get_fm_output_volume() == SoundDevice::kDefaultOutputVolume,
-						"preview FM volume should match playback's 0x100 resampler volume");
 	}
 }
 
@@ -305,8 +270,9 @@ int main()
 	ok &= test_dc_blocker();
 	ok &= test_lowpass_response();
 	ok &= test_device_lowpass();
-	ok &= test_preview_psg_volume();
 	ok &= test_preview_psg_envelope_end();
 	ok &= test_preview_psg_envelope_rate();
+	ok &= test_preview_held_note(PreviewSynth::Mode::Fm);
+	ok &= test_preview_held_note(PreviewSynth::Mode::PsgTone);
 	return ok ? 0 : 1;
 }

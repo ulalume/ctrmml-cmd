@@ -34,58 +34,22 @@ bool Playback::init(uint32_t rate)
 	return true;
 }
 
-bool Playback::load(std::shared_ptr<Song> song, uint32_t start_tick)
+bool Playback::load(const uint8_t *data, size_t size, uint32_t start_tick)
 {
 	renderer.reset();
 	error.clear();
 	try
 	{
-		renderer = std::make_unique<VgmAudioRenderer>(std::move(song), start_tick, false);
+		renderer = std::make_unique<VgmAudioRenderer>(read_song(data, size), sample_rate, start_tick);
 		renderer->set_ym2612_chip_type(chip_type);
-		renderer->setup_stream(sample_rate);
 		dc_blocker.reset();
 		return true;
 	}
 	catch (...)
 	{
-		renderer.reset();
 		set_exception_error();
 		return false;
 	}
-}
-
-bool Playback::load(const uint8_t *data, size_t size, uint32_t start_tick)
-{
-	renderer.reset();
-	std::shared_ptr<Song> song;
-	try
-	{
-		song = read_song(data, size);
-	}
-	catch (...)
-	{
-		set_exception_error();
-		return false;
-	}
-	return load(std::move(song), start_tick);
-}
-
-bool Playback::relink(std::shared_ptr<Song> song)
-{
-	error.clear();
-	if (!is_playing() || !renderer->get_driver())
-		return true;
-	try
-	{
-		renderer->relink_song(std::move(song), renderer->get_driver()->get_player_ticks());
-		return true;
-	}
-	catch (...)
-	{
-		set_exception_error();
-	}
-	renderer.reset();
-	return false;
 }
 
 bool Playback::relink(const uint8_t *data, size_t size)
@@ -97,31 +61,17 @@ bool Playback::relink(const uint8_t *data, size_t size)
 	try
 	{
 		song = read_song(data, size);
+		renderer->relink_song(song);
+		return true;
 	}
 	catch (...)
 	{
 		set_exception_error();
-		return false;
 	}
-	return relink(std::move(song));
-}
-
-void Playback::stop()
-{
-	renderer.reset();
-}
-
-bool Playback::is_playing() const
-{
-	return renderer && !renderer->is_finished();
-}
-
-uint32_t Playback::ticks() const
-{
-	if (!renderer)
-		return 0;
-	auto &driver = renderer->get_driver();
-	return driver ? driver->get_player_ticks() : 0;
+	// A song that cannot be read leaves the other one playing.
+	if (song)
+		renderer.reset();
+	return false;
 }
 
 void Playback::set_mute_mask(int chip_id, uint32_t mask)
@@ -145,18 +95,11 @@ void Playback::set_stop_at_pcm_end(bool enabled)
 		renderer->set_stop_at_pcm_end(enabled);
 }
 
-const std::string &Playback::last_error() const
-{
-	return error;
-}
-
 void Playback::preview_init(uint32_t rate)
 {
 	try
 	{
-		preview_synth = std::make_unique<PreviewSynth>();
-		preview_synth->set_ym2612_chip_type(chip_type);
-		preview_synth->init(rate);
+		preview_synth = std::make_unique<PreviewSynth>(rate, chip_type);
 	}
 	catch (...)
 	{
@@ -165,16 +108,6 @@ void Playback::preview_init(uint32_t rate)
 	// The output stage is the song's while one plays.
 	if (!is_playing())
 		dc_blocker.reset();
-}
-
-void Playback::preview_deinit()
-{
-	preview_synth.reset();
-}
-
-PreviewSynth *Playback::preview()
-{
-	return preview_synth.get();
 }
 
 void Playback::render(float *left, float *right, uint32_t frames)

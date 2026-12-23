@@ -4,14 +4,12 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <memory>
 #include <random>
 #include <string>
 #include <vector>
 
 #include "mml_compile.h"
 #include "playback.h"
-#include "song.h"
 #include "song_blob.h"
 
 namespace
@@ -32,9 +30,9 @@ namespace
 		f.write(reinterpret_cast<const char *>(data.data()), frames);
 	}
 
-	std::shared_ptr<Song> compile(const std::string &text, const std::filesystem::path &dir)
+	std::vector<uint8_t> compile(const std::string &text, const std::filesystem::path &dir)
 	{
-		return compile_mml({text, dir.string(), "input.mml"}).song;
+		return serialize_song(*compile_mml({text, dir.string(), "input.mml"}).song, true);
 	}
 
 	// Renders until playback stops or `limit_frames` pass.
@@ -55,12 +53,10 @@ namespace
 		write_test_wav(dir / "stop-at-pcm-end.wav", 17500, 1750); // 100 ms
 		auto song = compile(std::string("#platform ") + platform +
 				"\n@1 pcm \"stop-at-pcm-end.wav\"\nF @1 o4 l1 c^1^1^1\n", dir);
-		if (!song)
-			return false;
 		bool ok = true;
 		Playback playback;
 		playback.init(kRate);
-		ok &= playback.load(song, 0);
+		ok &= playback.load(song.data(), song.size(), 0);
 		playback.set_stop_at_pcm_end(true);
 		const uint32_t stopped = render_until_stopped(playback, kRate * 2);
 		std::cout << "stop-at-pcm-end (" << platform << "): stopped after " << stopped * 1000 / kRate << " ms\n";
@@ -70,7 +66,7 @@ namespace
 			ok = false;
 		}
 
-		ok &= playback.load(song, 0);
+		ok &= playback.load(song.data(), song.size(), 0);
 		const uint32_t held = render_until_stopped(playback, kRate);
 		if (held < kRate || !playback.is_playing())
 		{
@@ -85,12 +81,9 @@ namespace
 	bool test_missing_sample_error(const std::filesystem::path &dir)
 	{
 		auto song = compile("#platform megadrive\n@1 pcm \"missing.wav\"\nF @1 c\n", dir);
-		if (!song)
-			return false;
-		const std::vector<uint8_t> blob = serialize_song(*song, true);
 		Playback playback;
 		playback.init(kRate);
-		bool ok = !playback.load(blob.data(), blob.size(), 0);
+		bool ok = !playback.load(song.data(), song.size(), 0);
 		ok &= playback.last_error() == "missing.wav not found";
 		if (!ok)
 			std::cerr << "a missing sample should fail to load with its text, got \"" << playback.last_error() << "\"\n";
@@ -106,7 +99,7 @@ namespace
 		bool ok = playback.relink(garbage, sizeof(garbage)) && playback.last_error().empty();
 
 		auto song = compile("#platform megadrive\n@1 psg 15 /\nG @1 c1\n", dir);
-		ok &= song && playback.load(song, 0);
+		ok &= playback.load(song.data(), song.size(), 0);
 		ok &= !playback.relink(garbage, sizeof(garbage)) && playback.is_playing();
 		if (!ok)
 			std::cerr << "a relink should read the song only while one plays\n";

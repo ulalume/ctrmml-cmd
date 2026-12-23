@@ -55,9 +55,8 @@ namespace
 
 std::vector<uint8_t> render_wav(const std::shared_ptr<Song> &song, Ym2612ChipType chip_type)
 {
-	VgmAudioRenderer renderer(song, 0, false);
+	VgmAudioRenderer renderer(song, kSampleRate);
 	renderer.set_ym2612_chip_type(chip_type);
-	renderer.setup_stream(kSampleRate);
 
 	DcBlocker dc_blocker;
 	std::vector<uint8_t> wav(kHeaderSize);
@@ -80,7 +79,7 @@ std::vector<uint8_t> render_wav(const std::shared_ptr<Song> &song, Ym2612ChipTyp
 			append_le(wav, static_cast<uint32_t>(static_cast<int16_t>(right * 32767.0f)), 2);
 		}
 		(fading ? faded_frames : frames) += count;
-		fading = fading || renderer.get_loop_count() >= kLoops;
+		fading = fading || renderer.loop_count() >= kLoops;
 	}
 	if (!renderer.last_error().empty())
 		throw std::runtime_error(renderer.last_error());

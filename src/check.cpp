@@ -84,8 +84,7 @@ namespace
 	{
 		try
 		{
-			VgmAudioRenderer renderer(song, 0, false);
-			renderer.setup_stream(44100);
+			VgmAudioRenderer renderer(song, 44100);
 			WAVE_32BS sample{};
 			renderer.get_sample(&sample, 1);
 			return renderer.last_error();
