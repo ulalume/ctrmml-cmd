@@ -8,6 +8,7 @@ CLI for ctrmml playback, export, and highlight streaming.
   - Options:
     - `--start line:col` (play from cursor; uses nearest event at/after this position)
     - `--follow` (emit highlight updates while playing)
+    - `--hot-reload` (with `--stdin`: read versions of the song as `UPDATE <bytes>\n<mml>\n` frames and swap them in while playing)
     - `--chip-type ym2612|ym3438` (ladder DAC by default, or clean YM3438 output)
 - `stop`
 - `export <path>` or `export --stdin --path <path>`
@@ -52,10 +53,6 @@ emits one final JSON line:
 {"type":"playback_error","message":"Panning not supported for PSG channels"}
 ```
 
-The WASM API exposes renderer failures through the existing
-`ctrmml_cmd_wasm_get_last_error()` function. Starting new playback clears that
-string; callers may read it repeatedly after rendering stops.
-
 ## Check JSON output
 
 `ctrmml-cmd check --json <path>` prints a single JSON object to stdout:
@@ -90,33 +87,28 @@ string; callers may read it repeatedly after rendering stops.
 
 Use `--stdin --path <path>` when you want to pass MML via stdin. The `--path` value is used as the base path for resolving relative assets.
 
-## Requirements
-
-- CMake and a C++ compiler (C++17).
-- Depends on ctrmml and libvgm.
-  - https://github.com/superctr/ctrmml
-  - https://github.com/ValleyBell/libvgm
-
 ## Build
 
-Builds a native CLI using FetchContent to obtain ctrmml/libvgm.
-`assets/template.bin` is embedded into the executable at build time.
+Needs CMake, pkg-config and a C++17 compiler. CMake fetches
+[ctrmml](https://github.com/ulalume/ctrmml), [ymfm](https://github.com/aaronsgiles/ymfm)
+and [miniaudio](https://github.com/mackron/miniaudio).
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
+ctest --test-dir build
+
 # wasm
 emcmake cmake -S . -B build-wasm -DCMAKE_BUILD_TYPE=Release
 cmake --build build-wasm
+ctest --test-dir build-wasm
 ```
+
+`UPDATE=1 ctest ...` writes the expected output of the `cli` and `player` tests.
 
 The wasm build makes `ctrmml_cmd.js`/`ctrmml_cmd.wasm` and `ctrmml_player.wasm`:
 the song player and preview synth alone, for an AudioWorklet, playing songs
-from `ctrmml_cmd_wasm_pack_song()` (see `src/ctrmml_player.cpp`).
-`tests/player/run.sh [<file.mml or dir>...]` builds the player and the native
-`player-reference`, and checks that they render the same. A wasm build
-configured with `-DCTRMML_PLAYER_REFERENCE=<native build>/player-reference`
-runs that check on `tests/fixtures` in `ctest`.
+from `ctrmml_cmd_wasm_pack_song()`.
 
 ## External
 

@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.13)
+cmake_minimum_required(VERSION 3.15)
 project(ctrmml_cmd LANGUAGES C CXX)
 
 include(CTest)
@@ -17,26 +17,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
   add_link_options(-fwasm-exceptions "SHELL:-sWASM_LEGACY_EXCEPTIONS=1")
 endif()
 
-set(CTRMML_TEMPLATE_ROM "${CMAKE_CURRENT_SOURCE_DIR}/assets/template.bin")
-if(NOT EXISTS "${CTRMML_TEMPLATE_ROM}")
-  message(FATAL_ERROR "assets/template.bin not found. A marker-enabled template ROM is required.")
-endif()
-
-set(CTRMML_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
-set(CTRMML_TEMPLATE_SRC "${CTRMML_GENERATED_DIR}/template_rom_data.cpp")
-file(MAKE_DIRECTORY "${CTRMML_GENERATED_DIR}")
-
-add_custom_command(
-  OUTPUT "${CTRMML_TEMPLATE_SRC}"
-  COMMAND ${CMAKE_COMMAND}
-    -DINPUT_FILE=${CTRMML_TEMPLATE_ROM}
-    -DOUTPUT_FILE=${CTRMML_TEMPLATE_SRC}
-    -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_template.cmake"
-  DEPENDS "${CTRMML_TEMPLATE_ROM}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_template.cmake"
-  COMMENT "Embedding assets/template.bin into ctrmml-cmd binary"
-  VERBATIM)
-
-set_source_files_properties("${CTRMML_TEMPLATE_SRC}" PROPERTIES GENERATED TRUE)
+# The headers of ctrmml rely on <string> being included.
+add_compile_options("$<$<COMPILE_LANG_AND_ID:CXX,MSVC>:/FIstring>")
 
 include(FetchContent)
 FetchContent_Declare(
@@ -49,65 +31,12 @@ FetchContent_Declare(
   GIT_REPOSITORY https://github.com/aaronsgiles/ymfm
   GIT_TAG 17decfae857b92ab55fbb30ade2287ace095a381
 )
+FetchContent_MakeAvailable(ctrmml ymfm)
 
-FetchContent_MakeAvailable(ctrmml)
-FetchContent_GetProperties(ymfm)
-if(NOT ymfm_POPULATED)
-  FetchContent_Populate(ymfm)
-endif()
-
-if(TARGET ctrmml)
-  if(MSVC)
-    target_compile_options(ctrmml PRIVATE /FIstring)
-  endif()
-endif()
-
-# Do not build native CLI tools from ctrmml if present.
-foreach(tgt mmlc mdslink)
-  if(TARGET ${tgt})
-    set_property(TARGET ${tgt} PROPERTY EXCLUDE_FROM_ALL TRUE)
-    set_property(TARGET ${tgt} PROPERTY EXCLUDE_FROM_DEFAULT_BUILD TRUE)
-  endif()
-endforeach()
-
-# Song playback and the preview synth, without the compiler, checks and exports.
-set(CTRMML_CMD_PLAYBACK_SOURCES
-  src/vgm_audio_renderer.cpp
-  src/ymfm_ym2612_device.cpp
-  src/mame_sn76496_device.cpp
-  src/sound_device.cpp
-  src/preview_synth.cpp
-  src/playback.cpp)
-
-set(CTRMML_CMD_CORE_SOURCES
-  src/binary_file.cpp
-  src/check.cpp
-  src/check_instruments.cpp
-  src/check_tracks.cpp
-  src/cursor_instrument.cpp
-  src/highlight_tracker.cpp
-  src/json_writer.cpp
-  src/mml_compile.cpp
-  src/mdslink_tool.cpp
-  src/rom_builder.cpp
-  "${CTRMML_TEMPLATE_SRC}"
-  src/song_export.cpp)
-
-# Keep the C sources in their own STATIC library so the project-wide
-# CMAKE_CXX_STANDARD does not leak C++ flags onto C compilations. MSBuild
-# applies /std:c++17 across mixed-language targets, which causes MSVC's
-# corecrt headers to drag yvals_core.h into the C translation unit and
-# fail with STL1003 ("Unexpected compiler, expected C++ compiler").
-add_library(ctrmml-cmd-csources STATIC
-  src/sn76496/sn76496.c
-  src/resampler/Resampler.c
-  src/resampler/logging.c)
-target_include_directories(ctrmml-cmd-csources PUBLIC src)
-
-set(CTRMML_CMD_INCLUDE_DIRS
-  src
-  ${ctrmml_SOURCE_DIR}/src
-  ${ymfm_SOURCE_DIR}/src)
+# The command line tools of ctrmml are not needed.
+set_target_properties(mmlc mdslink PROPERTIES
+  EXCLUDE_FROM_ALL TRUE
+  EXCLUDE_FROM_DEFAULT_BUILD TRUE)
 
 add_library(ymfm-core STATIC
   ${ymfm_SOURCE_DIR}/src/ymfm_opn.cpp
@@ -116,66 +45,74 @@ add_library(ymfm-core STATIC
   src/ymfm_explicit_inst.cpp)
 target_include_directories(ymfm-core PUBLIC ${ymfm_SOURCE_DIR}/src)
 
-add_library(ctrmml-cmd-playback STATIC ${CTRMML_CMD_PLAYBACK_SOURCES})
-target_include_directories(ctrmml-cmd-playback PUBLIC ${CTRMML_CMD_INCLUDE_DIRS})
-target_link_libraries(ctrmml-cmd-playback PRIVATE
-  ctrmml
-  ymfm-core
-  ctrmml-cmd-csources)
-if(MSVC)
-  target_compile_options(ctrmml-cmd-playback PRIVATE /FIstring)
-else()
+# The C sources have a library of their own: MSBuild would pass the C++
+# standard of the project to them.
+add_library(ctrmml-cmd-csources STATIC
+  src/sn76496/sn76496.c
+  src/resampler/Resampler.c
+  src/resampler/logging.c)
+target_include_directories(ctrmml-cmd-csources PUBLIC src)
+
+# Song playback and the preview synth, without the compiler, checks and exports.
+add_library(ctrmml-cmd-playback STATIC
+  src/mame_sn76496_device.cpp
+  src/playback.cpp
+  src/preview_synth.cpp
+  src/sound_device.cpp
+  src/vgm_audio_renderer.cpp
+  src/ymfm_ym2612_device.cpp)
+target_link_libraries(ctrmml-cmd-playback PUBLIC ctrmml ymfm-core ctrmml-cmd-csources)
+if(NOT MSVC)
   # No fused multiply-adds: a native build renders the bits of the wasm player.
   target_compile_options(ctrmml-cmd-playback PRIVATE -ffp-contract=off)
 endif()
 
-set(CTRMML_CMD_LINK_LIBS
-  ctrmml-cmd-playback
-  ctrmml
-  ymfm-core
-  ctrmml-cmd-csources)
+set(CTRMML_TEMPLATE_ROM "${CMAKE_CURRENT_SOURCE_DIR}/assets/template.bin")
+set(CTRMML_TEMPLATE_SRC "${CMAKE_CURRENT_BINARY_DIR}/template_rom_data.cpp")
+add_custom_command(
+  OUTPUT "${CTRMML_TEMPLATE_SRC}"
+  COMMAND ${CMAKE_COMMAND}
+    -DINPUT_FILE=${CTRMML_TEMPLATE_ROM}
+    -DOUTPUT_FILE=${CTRMML_TEMPLATE_SRC}
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_template.cmake"
+  DEPENDS "${CTRMML_TEMPLATE_ROM}" cmake/embed_template.cmake
+  VERBATIM)
+
+add_library(ctrmml-cmd-lib STATIC
+  src/binary_file.cpp
+  src/check.cpp
+  src/check_instruments.cpp
+  src/check_tracks.cpp
+  src/cursor_instrument.cpp
+  src/highlight_tracker.cpp
+  src/json_writer.cpp
+  src/mdslink_tool.cpp
+  src/mml_compile.cpp
+  src/rom_builder.cpp
+  src/song_export.cpp
+  "${CTRMML_TEMPLATE_SRC}")
+target_link_libraries(ctrmml-cmd-lib PUBLIC ctrmml-cmd-playback)
+
+find_program(CTRMML_BASH bash)
+
+# Compares what a command prints with a file. UPDATE=1 in the environment of
+# ctest writes the file instead.
+function(add_output_test name expected)
+  if(BUILD_TESTING AND CTRMML_BASH AND NOT WIN32)
+    add_test(NAME ${name} COMMAND ${CTRMML_BASH}
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/compare.sh" "${CMAKE_CURRENT_SOURCE_DIR}/${expected}" ${ARGN})
+    set_tests_properties(${name} PROPERTIES TIMEOUT 120)
+  endif()
+endfunction()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
-  # ---------- WASM build ----------
-
-  # Emscripten zlib (shipped with emsdk)
-  if(NOT TARGET ZLIB::ZLIB)
-    if(DEFINED ENV{EM_CACHE})
-      set(_EM_SYSROOT "$ENV{EM_CACHE}/sysroot")
-    else()
-      execute_process(COMMAND em-config CACHE OUTPUT_VARIABLE _EM_CACHE_DIR OUTPUT_STRIP_TRAILING_WHITESPACE)
-      set(_EM_SYSROOT "${_EM_CACHE_DIR}/sysroot")
-    endif()
-    set(_EM_ZLIB "${_EM_SYSROOT}/lib/wasm32-emscripten/libz.a")
-    if(EXISTS "${_EM_ZLIB}")
-      add_library(ZLIB::ZLIB UNKNOWN IMPORTED)
-      set_target_properties(ZLIB::ZLIB PROPERTIES
-        IMPORTED_LOCATION "${_EM_ZLIB}"
-        INTERFACE_INCLUDE_DIRECTORIES ""
-        INTERFACE_SYSTEM_INCLUDE_DIRECTORIES ""
-      )
-    endif()
-  endif()
-
-  add_library(ctrmml-cmd-lib STATIC ${CTRMML_CMD_CORE_SOURCES})
-
-  target_include_directories(ctrmml-cmd-lib PUBLIC ${CTRMML_CMD_INCLUDE_DIRS})
-  target_link_libraries(ctrmml-cmd-lib PRIVATE ${CTRMML_CMD_LINK_LIBS})
-
   add_executable(ctrmml-cmd-wasm src/ctrmml_cmd_wasm_api.cpp)
   target_link_libraries(ctrmml-cmd-wasm PRIVATE ctrmml-cmd-lib)
   set_target_properties(ctrmml-cmd-wasm PROPERTIES
     OUTPUT_NAME "ctrmml_cmd"
     SUFFIX ".js")
-
   option(CTRMML_WASM_ASSERTIONS
     "Enable Emscripten runtime assertions in ctrmml wasm build." OFF)
-  if(CTRMML_WASM_ASSERTIONS)
-    set(_CTRMML_WASM_ASSERTIONS "1")
-  else()
-    set(_CTRMML_WASM_ASSERTIONS "0")
-  endif()
-
   target_link_options(ctrmml-cmd-wasm PRIVATE
     "SHELL:-sALLOW_MEMORY_GROWTH=1"
     "SHELL:-sEXPORTED_FUNCTIONS=_malloc,_free,_ctrmml_cmd_wasm_compile,_ctrmml_cmd_wasm_get_compile_error,_ctrmml_cmd_wasm_check_json,_ctrmml_cmd_wasm_pack_song,_ctrmml_cmd_wasm_set_ym2612_chip_type,_ctrmml_cmd_wasm_get_highlights,_ctrmml_cmd_wasm_export_vgm,_ctrmml_cmd_wasm_export_wav,_ctrmml_cmd_wasm_quickrom,_ctrmml_cmd_wasm_mdslink,_ctrmml_cmd_wasm_get_last_error,_ctrmml_cmd_wasm_get_track_data_json,_ctrmml_cmd_wasm_find_cursor_tick,_ctrmml_cmd_wasm_find_cursor_channel_json,_ctrmml_cmd_wasm_get_instrument_data_json,_ctrmml_cmd_wasm_get_quickrom_info,_ctrmml_cmd_wasm_get_mdslink_info"
@@ -183,17 +120,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
     "SHELL:-sENVIRONMENT=web"
     "SHELL:-sMODULARIZE=1"
     "SHELL:-sEXPORT_NAME=createCtrmmlModule"
-    "SHELL:-sASSERTIONS=${_CTRMML_WASM_ASSERTIONS}"
+    "SHELL:-sASSERTIONS=$<BOOL:${CTRMML_WASM_ASSERTIONS}>"
     "SHELL:-sSTRICT=1")
-
-  # The song player and preview synth alone, for an AudioWorkletProcessor to
-  # instantiate from bytes: no Emscripten JavaScript, a fixed memory and only
-  # WASI imports. See src/ctrmml_player.cpp.
-  set(CTRMML_PLAYER_LINK_OPTIONS
-    "SHELL:-sSTANDALONE_WASM=1"
-    --no-entry
-    "SHELL:-sALLOW_MEMORY_GROWTH=0"
-    "SHELL:-sSTACK_SIZE=262144")
 
   add_executable(ctrmml-player src/ctrmml_player.cpp)
   target_link_libraries(ctrmml-player PRIVATE ctrmml-cmd-playback)
@@ -201,36 +129,19 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
     OUTPUT_NAME "ctrmml_player"
     SUFFIX ".wasm")
   target_link_options(ctrmml-player PRIVATE
-    ${CTRMML_PLAYER_LINK_OPTIONS}
+    "SHELL:-sSTANDALONE_WASM=1"
+    --no-entry
+    "SHELL:-sALLOW_MEMORY_GROWTH=0"
+    "SHELL:-sSTACK_SIZE=262144"
     "SHELL:-sINITIAL_MEMORY=33554432")
 
-  # The player with room to spare and an export of its heap's high-water
-  # mark, for tests/player/parity.mjs to measure the memory it needs.
-  add_executable(ctrmml-player-heap-probe EXCLUDE_FROM_ALL
-    src/ctrmml_player.cpp
-    tests/player/heap_probe.cpp)
-  target_link_libraries(ctrmml-player-heap-probe PRIVATE ctrmml-cmd-playback)
-  set_target_properties(ctrmml-player-heap-probe PROPERTIES
-    OUTPUT_NAME "ctrmml_player_heap_probe"
-    SUFFIX ".wasm")
-  target_link_options(ctrmml-player-heap-probe PRIVATE
-    ${CTRMML_PLAYER_LINK_OPTIONS}
-    "SHELL:-sINITIAL_MEMORY=268435456")
-
-  # The player against the Playback class of a native build, on the fixtures.
-  set(CTRMML_PLAYER_REFERENCE "" CACHE FILEPATH
-    "player-reference of a native build, for the player_parity test")
   find_program(CTRMML_NODE node)
-  if(BUILD_TESTING AND CTRMML_PLAYER_REFERENCE AND CTRMML_NODE)
-    add_test(NAME player_parity
-      COMMAND ${CTRMML_NODE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/player/parity.mjs"
-        --reference "${CTRMML_PLAYER_REFERENCE}" --seconds 10 "${CMAKE_CURRENT_BINARY_DIR}")
-    set_tests_properties(player_parity PROPERTIES TIMEOUT 300)
+  if(CTRMML_NODE)
+    add_output_test(player tests/player/exports.expected ${CTRMML_NODE}
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/player/player_script.mjs" "${CMAKE_CURRENT_BINARY_DIR}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/player/exports.script")
   endif()
-
 else()
-  # ---------- Native build ----------
-
   # The header alone: a clone of the repository is over 300 MB.
   FetchContent_Declare(
     miniaudio
@@ -241,85 +152,45 @@ else()
   )
   FetchContent_MakeAvailable(miniaudio)
 
-  add_library(ctrmml-cmd-lib STATIC
-    ${CTRMML_CMD_CORE_SOURCES}
-    src/audio_output.cpp)
-
-  target_include_directories(ctrmml-cmd-lib PUBLIC
-    ${CTRMML_CMD_INCLUDE_DIRS}
-    ${miniaudio_SOURCE_DIR})
-  target_link_libraries(ctrmml-cmd-lib PRIVATE ${CTRMML_CMD_LINK_LIBS})
-
-  if(MSVC)
-    target_compile_options(ctrmml-cmd-lib PRIVATE /FIstring)
+  add_executable(ctrmml-cmd
+    src/audio_output.cpp
+    src/cli_options.cpp
+    src/main.cpp
+    src/play_command.cpp)
+  target_include_directories(ctrmml-cmd PRIVATE ${miniaudio_SOURCE_DIR})
+  target_link_libraries(ctrmml-cmd PRIVATE ctrmml-cmd-lib)
+  if(WIN32)
+    target_link_libraries(ctrmml-cmd PRIVATE winmm ole32 dsound uuid)
   endif()
 
-  add_executable(ctrmml-cmd
-    src/main.cpp
-    src/cli_options.cpp
-    src/play_command.cpp)
-  target_link_libraries(ctrmml-cmd PRIVATE ctrmml-cmd-lib)
-
   if(BUILD_TESTING)
-    find_program(CTRMML_BASH bash)
-    if(CTRMML_BASH AND NOT WIN32)
-      add_test(NAME cli
-        COMMAND ${CTRMML_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli.sh" $<TARGET_FILE:ctrmml-cmd>)
-      set_tests_properties(cli PROPERTIES TIMEOUT 60)
-    endif()
+    add_output_test(cli tests/cli.expected
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli.sh" $<TARGET_FILE:ctrmml-cmd>)
+
+    add_executable(player-script tests/player/player_script.cpp)
+    target_link_libraries(player-script PRIVATE ctrmml-cmd-lib)
+    add_output_test(player tests/player/exports.expected
+      $<TARGET_FILE:player-script> "${CMAKE_CURRENT_SOURCE_DIR}/tests/player/exports.script")
 
     add_executable(wasm-export-api-test
       tests/wasm_export_api_test.cpp
       src/ctrmml_cmd_wasm_api.cpp)
-    target_include_directories(wasm-export-api-test PRIVATE ${CTRMML_CMD_INCLUDE_DIRS})
     target_link_libraries(wasm-export-api-test PRIVATE ctrmml-cmd-lib)
-
-    add_test(NAME export_paths_wasm_api
-      COMMAND wasm-export-api-test
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/channel_macro_repro.mml"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/channel_pan_clear.mml"
-        "${CMAKE_CURRENT_BINARY_DIR}/export-path-test-wasm-api")
-    set_tests_properties(export_paths_wasm_api PROPERTIES TIMEOUT 20)
+    add_test(NAME wasm_export_api COMMAND wasm-export-api-test
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/channel_macro_repro.mml"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/channel_pan_clear.mml"
+      "${CMAKE_CURRENT_BINARY_DIR}/wasm-export-api-output")
 
     add_executable(audio-render-test tests/audio_render_test.cpp)
-    target_include_directories(audio-render-test PRIVATE ${CTRMML_CMD_INCLUDE_DIRS})
     target_link_libraries(audio-render-test PRIVATE ctrmml-cmd-lib)
-
     add_test(NAME audio_render COMMAND audio-render-test)
-    set_tests_properties(audio_render PROPERTIES TIMEOUT 20)
 
     add_executable(playback-song-test tests/playback_song_test.cpp)
-    target_include_directories(playback-song-test PRIVATE ${CTRMML_CMD_INCLUDE_DIRS})
     target_link_libraries(playback-song-test PRIVATE ctrmml-cmd-lib)
-
-    add_test(NAME playback_song
-      COMMAND playback-song-test
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/song_blob_fm_psg.mml"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/song_blob_pcm/song_blob_pcm.mml"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/channel_macro_repro.mml"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/channel_nested_loop.mml")
-    set_tests_properties(playback_song PROPERTIES TIMEOUT 60)
-
-    add_executable(playback-test tests/playback_test.cpp)
-    target_include_directories(playback-test PRIVATE ${CTRMML_CMD_INCLUDE_DIRS})
-    target_link_libraries(playback-test PRIVATE ctrmml-cmd-lib)
-
-    add_test(NAME playback COMMAND playback-test)
-    set_tests_properties(playback PROPERTIES TIMEOUT 20)
-
-    # Replays the scripts of tests/player/parity.mjs.
-    add_executable(player-reference tests/player/reference.cpp)
-    target_include_directories(player-reference PRIVATE ${CTRMML_CMD_INCLUDE_DIRS})
-    target_link_libraries(player-reference PRIVATE ctrmml-cmd-lib)
-  endif()
-
-  if(APPLE)
-    find_library(COREAUDIO_FRAMEWORK CoreAudio)
-    find_library(AUDIOUNIT_FRAMEWORK AudioUnit)
-    find_library(COREFOUNDATION_FRAMEWORK CoreFoundation)
-    target_link_libraries(ctrmml-cmd PRIVATE
-      ${COREAUDIO_FRAMEWORK} ${AUDIOUNIT_FRAMEWORK} ${COREFOUNDATION_FRAMEWORK})
-  elseif(WIN32)
-    target_link_libraries(ctrmml-cmd PRIVATE winmm ole32 dsound uuid)
+    add_test(NAME playback_song COMMAND playback-song-test
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/song_blob_fm_psg.mml"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/song_blob_pcm/song_blob_pcm.mml"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/channel_macro_repro.mml"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/channel_nested_loop.mml")
   endif()
 endif()

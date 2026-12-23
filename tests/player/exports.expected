@@ -1,0 +1,116 @@
+player_init 44100
+song ../fixtures/song_blob_fm_psg.mml
+player_load 0: 0 
+render 128 1200: a69617f2 playing 1 ticks 209 
+player_load 96: 0 
+render 128 600: 3431c809 playing 1 ticks 201 
+player_set_ym2612_chip_type 1
+render 128 300: 43b25661 playing 1 ticks 253 
+player_set_ym2612_chip_type 0
+song ../fixtures/song_blob_pcm/song_blob_pcm.mml
+player_load 0: 0 
+render 128 1500: 768f0b27 playing 0 ticks 193 
+render 4096 100: d5132275 playing 0 ticks 193 
+player_relink: 0 
+render 128 10: 49e35e3d playing 0 ticks 193 
+player_load 48: 0 
+render 128 300: 86fc062e playing 1 ticks 97 
+song ../fixtures/song_blob_fm_psg.mml
+player_relink: 0 
+render 128 600: cb09c11b playing 1 ticks 201 
+bytes 01020304
+player_relink: 1 not a serialized song
+render 128 100: 7a9e7bfa playing 1 ticks 219 not a serialized song
+player_stop
+player_relink: 0 
+render 128 1: 97e0ebcd playing 0 ticks 0 
+player_load 0: 1 not a serialized song
+song ../fixtures/pcm_long_note.mml
+player_load 0: 0 
+player_set_stop_at_pcm_end 1
+render 128 700: 7f666ba8 playing 0 ticks 9 
+player_load 0: 0 
+render 128 700: 9452caa9 playing 1 ticks 122 
+song ../fixtures/missing_sample.mml
+player_load 0: 1 missing.wav not found
+render 128 1: 97e0ebcd playing 0 ticks 0 missing.wav not found
+song ../fixtures/channel_nested_loop.mml
+player_load 0: 0 
+render 128 100: ce7ddaf5 playing 0 ticks 1 :4:6: Panning not supported for PSG channels
+preview_init 44100
+preview_load_fm 710d33015f995f940505050702020202111111a600000000232d26003230
+preview_note_on 60 100
+render 128 34: 5526361d playing 0 ticks 1 :4:6: Panning not supported for PSG channels
+preview_note_on 64 90
+preview_note_on 67 127
+render 128 34: d9d82d85 playing 0 ticks 1 :4:6: Panning not supported for PSG channels
+preview_note_off 64
+preview_note_on 70 110
+preview_note_on 71 111
+preview_note_on 72 1
+preview_note_on 73 0
+render 128 34: bda22419 playing 0 ticks 1 :4:6: Panning not supported for PSG channels
+preview_note_on_attenuation 48 20
+preview_note_on_attenuation 36 200
+preview_note_on 60 100
+render 37 60: 076ad3d5 playing 0 ticks 1 :4:6: Panning not supported for PSG channels
+player_set_ym2612_chip_type 1
+render 128 34: 13253261 playing 0 ticks 1 :4:6: Panning not supported for PSG channels
+preview_all_notes_off
+render 128 34: b09609bd playing 0 ticks 1 :4:6: Panning not supported for PSG channels
+player_set_ym2612_chip_type 0
+preview_set_mono 1
+preview_load_fm 010204011f1f1f1f00080004000300000f2f0f3f000a0000100814043f32
+preview_note_on 60 100
+render 64 20: 7acd002d playing 0 ticks 1 :4:6: Panning not supported for PSG channels
+preview_note_on 62 100
+render 1 3: 51bdb348 playing 0 ticks 1 :4:6: Panning not supported for PSG channels
+render 64 20: ec275931 playing 0 ticks 1 :4:6: Panning not supported for PSG channels
+preview_note_off 62
+preview_note_on 65 100
+preview_note_off 65
+render 64 20: e27f9439 playing 0 ticks 1 :4:6: Panning not supported for PSG channels
+preview_set_fm_op_mask 8
+preview_note_on 67 80
+render 64 20: d2f59399 playing 0 ticks 1 :4:6: Panning not supported for PSG channels
+preview_set_mono 0
+preview_set_mode 1
+preview_load_psg 2f231501162738020400
+preview_note_on 60 100
+render 128 20: fa2a30a5 playing 0 ticks 1 :4:6: Panning not supported for PSG channels
+preview_note_on 64 100
+preview_note_on 67 100
+preview_note_on 72 100
+render 128 100: 3d692695 playing 0 ticks 1 :4:6: Panning not supported for PSG channels
+preview_note_off 64
+preview_note_off 72
+render 128 200: ae9eb0b5 playing 0 ticks 1 :4:6: Panning not supported for PSG channels
+preview_set_mode 2
+preview_load_psg 1031221324020100
+preview_note_on 60 100
+render 128 100: 666a6089 playing 0 ticks 1 :4:6: Panning not supported for PSG channels
+preview_note_off 60
+render 128 200: 77da6b65 playing 0 ticks 1 :4:6: Panning not supported for PSG channels
+preview_set_mode 3
+preview_note_on 61 100
+render 128 100: 4222b46d playing 0 ticks 1 :4:6: Panning not supported for PSG channels
+preview_set_mode 4
+preview_load_psg 3f2a2514121100
+preview_note_on 66 100
+render 128 400: 00a6e9c1 playing 0 ticks 1 :4:6: Panning not supported for PSG channels
+song ../fixtures/song_blob_fm_psg.mml
+player_load 0: 0 
+preview_set_mode 0
+preview_note_on 60 100
+render 128 100: 1ca78650 playing 1 ticks 18 
+player_set_mute_mask 2 60
+render 128 100: 3a2146aa playing 1 ticks 35 
+player_set_mute_mask 2 0
+player_set_mute_mask 0 15
+render 128 100: e62018e5 playing 1 ticks 53 
+player_stop
+preview_init 22050
+preview_note_on 60 100
+render 128 50: c929cf8d playing 0 ticks 0 
+preview_deinit
+render 128 1: 97e0ebcd playing 0 ticks 0 
