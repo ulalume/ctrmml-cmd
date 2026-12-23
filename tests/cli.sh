@@ -1,7 +1,7 @@
 #!/bin/bash
-# Runs the commands of tests/cli.expected in a copy of tests/fixtures and compares what they
-# print, their exit codes and the files they write with that file.
-#   cli.sh <ctrmml-cmd> [--update]
+# Runs the commands of cli.expected in a copy of the fixtures and prints them with their output,
+# their exit codes and the files they write.
+#   cli.sh <ctrmml-cmd>
 set -u
 # The order of the files that a command writes depends on the locale.
 export LC_ALL=C
@@ -10,9 +10,10 @@ cmd="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 work="$(mktemp -d)"
 trap 'rm -r "$work"' EXIT
 cp -R "$tests/fixtures" "$work/fixtures"
+commands="$(grep '^\$ ' "$tests/cli.expected")"
 cd "$work/fixtures" || exit 2
 
-grep '^\$ ' "$tests/cli.expected" | while IFS= read -r line; do
+while IFS= read -r line; do
 	echo "$line"
 	eval "\"$cmd\" ${line#\$ ctrmml-cmd}" </dev/null >"$work/out" 2>"$work/err"
 	code=$?
@@ -28,10 +29,4 @@ grep '^\$ ' "$tests/cli.expected" | while IFS= read -r line; do
 		esac
 	done
 	rm -f out*
-done >"$work/actual"
-
-if [ "${2:-}" = --update ]; then
-	cp "$work/actual" "$tests/cli.expected"
-else
-	diff -u "$tests/cli.expected" "$work/actual"
-fi
+done <<<"$commands"

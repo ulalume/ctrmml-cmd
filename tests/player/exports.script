@@ -1,0 +1,133 @@
+# Every export of the player, on songs and with the preview synth.
+player_init 44100
+
+# Songs from the start to the end, then from a later tick.
+song ../fixtures/song_blob_fm_psg.mml
+player_load 0
+render 128 1200
+player_load 96
+render 128 600
+player_set_ym2612_chip_type 1
+render 128 300
+player_set_ym2612_chip_type 0
+song ../fixtures/song_blob_pcm/song_blob_pcm.mml
+player_load 0
+render 128 1500
+render 4096 100
+
+# A song can be swapped only while one plays.
+player_relink
+render 128 10
+player_load 48
+render 128 300
+song ../fixtures/song_blob_fm_psg.mml
+player_relink
+render 128 600
+bytes 01020304
+player_relink
+render 128 100
+player_stop
+player_relink
+render 128 1
+player_load 0
+
+# The DAC stream ends before the note does.
+song ../fixtures/pcm_long_note.mml
+player_load 0
+player_set_stop_at_pcm_end 1
+render 128 700
+player_load 0
+render 128 700
+
+# Errors when the song is read and while it plays.
+song ../fixtures/missing_sample.mml
+player_load 0
+render 128 1
+song ../fixtures/channel_nested_loop.mml
+player_load 0
+render 128 100
+
+# FM notes, more than there are voices.
+preview_init 44100
+preview_load_fm 710d33015f995f940505050702020202111111a600000000232d26003230
+preview_note_on 60 100
+render 128 34
+preview_note_on 64 90
+preview_note_on 67 127
+render 128 34
+preview_note_off 64
+preview_note_on 70 110
+preview_note_on 71 111
+preview_note_on 72 1
+preview_note_on 73 0
+render 128 34
+preview_note_on_attenuation 48 20
+preview_note_on_attenuation 36 200
+preview_note_on 60 100
+render 37 60
+player_set_ym2612_chip_type 1
+render 128 34
+preview_all_notes_off
+render 128 34
+player_set_ym2612_chip_type 0
+
+# One FM voice, with some operators. Notes start after the first frame.
+preview_set_mono 1
+preview_load_fm 010204011f1f1f1f00080004000300000f2f0f3f000a0000100814043f32
+preview_note_on 60 100
+render 64 20
+preview_note_on 62 100
+render 1 3
+render 64 20
+preview_note_off 62
+preview_note_on 65 100
+preview_note_off 65
+render 64 20
+preview_set_fm_op_mask 8
+preview_note_on 67 80
+render 64 20
+preview_set_mono 0
+
+# PSG notes: an envelope with sustain and release, one that loops, one that ends.
+preview_set_mode 1
+preview_load_psg 2f231501162738020400
+preview_note_on 60 100
+render 128 20
+preview_note_on 64 100
+preview_note_on 67 100
+preview_note_on 72 100
+render 128 100
+preview_note_off 64
+preview_note_off 72
+render 128 200
+preview_set_mode 2
+preview_load_psg 1031221324020100
+preview_note_on 60 100
+render 128 100
+preview_note_off 60
+render 128 200
+preview_set_mode 3
+preview_note_on 61 100
+render 128 100
+preview_set_mode 4
+preview_load_psg 3f2a2514121100
+preview_note_on 66 100
+render 128 400
+
+# The preview over a song with muted channels, and at another rate.
+song ../fixtures/song_blob_fm_psg.mml
+player_load 0
+preview_set_mode 0
+preview_note_on 60 100
+render 128 100
+player_set_mute_mask 2 60
+render 128 100
+player_set_mute_mask 2 0
+player_set_mute_mask 0 15
+render 128 100
+player_stop
+preview_init 22050
+preview_note_on 60 100
+render 128 50
+preview_deinit
+render 128 1

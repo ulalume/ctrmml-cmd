@@ -9,7 +9,11 @@
 
 #include "playback.h"
 
+#if defined(__EMSCRIPTEN__)
 #define PLAYER_EXPORT(name) extern "C" __attribute__((export_name(#name)))
+#else
+#define PLAYER_EXPORT(name) extern "C"
+#endif
 
 namespace
 {

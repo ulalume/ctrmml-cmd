@@ -1,0 +1,3 @@
+#platform megadrive
+@1 pcm "song_blob_pcm/kick.wav"
+F @1 o4 l1 c^1^1^1
