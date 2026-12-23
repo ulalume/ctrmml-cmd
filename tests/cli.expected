@@ -1,0 +1,208 @@
+$ ctrmml-cmd check --json channel_macro_repro.mml
+{"ok":true,"errors":[],"warnings":[{"message":"Panning is not supported for PSG channels: in-app playback will stop here (MDSDRV hardware ignores it) (channel G, macro *401)","path":"<dir>/channel_macro_repro.mml","line":4,"col":9,"length":1,"code":"playback_unsupported_warning"}]}
+$ ctrmml-cmd check --json channel_macro_fm_only.mml
+{"ok":true,"errors":[],"warnings":[]}
+$ ctrmml-cmd check --json channel_direct_psg.mml
+{"ok":false,"errors":[{"message":"Panning not supported for PSG channels","path":"","line":2,"col":6,"length":0,"code":"playback_error"}],"warnings":[]}
+exit code 1
+$ ctrmml-cmd check --json channel_pan_clear.mml
+{"ok":true,"errors":[],"warnings":[]}
+$ ctrmml-cmd check --json channel_nested_loop.mml
+{"ok":true,"errors":[],"warnings":[{"message":"Panning is not supported for PSG channels: in-app playback will stop here (MDSDRV hardware ignores it) (channel G, macro *403)","path":"<dir>/channel_nested_loop.mml","line":4,"col":6,"length":1,"code":"playback_unsupported_warning"}]}
+$ ctrmml-cmd check --json channel_lfo.mml
+{"ok":true,"errors":[],"warnings":[{"message":"LFO is not supported for PSG channels: in-app playback will stop here (MDSDRV hardware interprets it as a noise-mode command) (channel G)","path":"<dir>/channel_lfo.mml","line":2,"col":6,"length":1,"code":"playback_unsupported_warning"}]}
+$ ctrmml-cmd check --json instrument_type_case.mml
+{"ok":true,"errors":[],"warnings":[]}
+$ ctrmml-cmd check --json instrument_errors.mml
+{"ok":false,"errors":[{"message":"error: not enough parameters for 2op fm instrument @2","path":"<dir>/instrument_errors.mml","line":6,"col":4,"length":3,"code":"conversion_error"},{"message":"2op ins @3 is referencing instrument @9 which does not exist","path":"<dir>/instrument_errors.mml","line":7,"col":8,"length":1,"code":"conversion_error"},{"message":"unknown envelope type bogus","path":"<dir>/instrument_errors.mml","line":9,"col":4,"length":5,"code":"conversion_error"},{"message":"missing pcm sample","path":"<dir>/instrument_errors.mml","line":10,"col":4,"length":3,"code":"pcm_missing"},{"message":"missing pcm sample","path":"<dir>/instrument_errors.mml","line":11,"col":8,"length":2,"code":"pcm_missing"},{"message":"missing pcm sample: no file.wav","path":"<dir>/instrument_errors.mml","line":12,"col":9,"length":11,"code":"pcm_missing"},{"message":"missing pcm sample: no","path":"<dir>/instrument_errors.mml","line":13,"col":8,"length":2,"code":"pcm_missing"},{"message":"missing pcm sample: no2.wav","path":"<dir>/instrument_errors.mml","line":15,"col":11,"length":7,"code":"pcm_missing"},{"message":"missing pcm sample: no3.wav","path":"<dir>/instrument_errors.mml","line":18,"col":6,"length":7,"code":"pcm_missing"}],"warnings":[]}
+exit code 1
+$ ctrmml-cmd check --json note_range_macro.mml
+{"ok":true,"errors":[],"warnings":[{"message":"Above the MDSDRV/ROM melodic range: ROM export will fail (95 > 94) (channel A, macro *401)","path":"<dir>/note_range_macro.mml","line":3,"col":9,"length":1,"code":"rom_note_range_warning"}]}
+$ ctrmml-cmd check --json note_range_macro_drum.mml
+{"ok":true,"errors":[],"warnings":[]}
+$ ctrmml-cmd check --json note_range_direct_macro.mml
+{"ok":true,"errors":[],"warnings":[{"message":"Above the MDSDRV/ROM melodic range: ROM export will fail (95 > 94).","path":"<dir>/note_range_direct_macro.mml","line":2,"col":6,"length":1,"code":"rom_note_range_warning"},{"message":"Above the MDSDRV/ROM melodic range: ROM export will fail (95 > 94) (channel A, macro *401)","path":"<dir>/note_range_direct_macro.mml","line":3,"col":9,"length":1,"code":"rom_note_range_warning"}]}
+$ ctrmml-cmd check --json syntax_error.mml
+{"ok":false,"errors":[{"message":"unknown MML command","path":"syntax_error.mml","line":2,"col":13,"length":0,"code":"parse_error"}],"warnings":[]}
+exit code 1
+$ ctrmml-cmd check channel_pan_clear.mml
+$ ctrmml-cmd check channel_direct_psg.mml
+stderr: Playback error: :2:6: Panning not supported for PSG channels
+exit code 1
+$ ctrmml-cmd check --stdin < syntax_error.mml
+stderr: <stdin>:2:13: unknown MML command
+stderr: A c d {e/f} z
+stderr:             ^
+exit code 1
+$ ctrmml-cmd check --json - < syntax_error.mml
+{"ok":false,"errors":[{"message":"unknown MML command","path":"<stdin>","line":2,"col":13,"length":0,"code":"parse_error"}],"warnings":[]}
+exit code 1
+$ ctrmml-cmd check --json --stdin --path syntax_error.mml < syntax_error.mml
+{"ok":false,"errors":[{"message":"unknown MML command","path":"<dir>/syntax_error.mml","line":2,"col":13,"length":0,"code":"parse_error"}],"warnings":[]}
+exit code 1
+$ ctrmml-cmd check --json --stdin --path song_blob_pcm/song.mml < song_blob_pcm/song_blob_pcm.mml
+{"ok":true,"errors":[],"warnings":[]}
+$ ctrmml-cmd find-cursor-tick --line 3 --col 9 channel_macro_repro.mml
+{"cursor_tick":0,"ppqn":24}
+$ ctrmml-cmd find-cursor-tick --stdin --line 18 --col 40 < song_blob_fm_psg.mml
+{"cursor_tick":0,"ppqn":24}
+$ ctrmml-cmd find-cursor-tick syntax_error.mml
+{"error":"syntax_error.mml:2:13: unknown MML command\nA c d {e/f} z\n            ^"}
+exit code 1
+$ ctrmml-cmd find-cursor-tick --stdin --path
+{"cursor_tick":0,"ppqn":24}
+$ ctrmml-cmd find-cursor-tick --line 3
+{"error":"no input file"}
+exit code 1
+$ ctrmml-cmd mdslink -o out.bin out_pcm.bin -h out.h -i out.inc song_blob_fm_psg.mml group_se.mml song_blob_pcm/song_blob_pcm.mml
+[1/3] song_blob_fm_psg.mml
+replace seq+0014 with 0000 (Envelope)
+replace seq+0016 with 0001 (Envelope)
+replace seq+001a with 0002 (Envelope)
+replace seq+0018 with 0003 (Envelope)
+[2/3] group_se.mml
+replace seq+0008 with 0004 (Envelope)
+[3/3] song_blob_pcm/song_blob_pcm.mml
+replace seq+000c with 0000 (Envelope)
+replace seq+000e with 0005 (PCM header)
+replace seq+0010 with 0006 (PCM header)
+put seq 01 (BGM.song_blob_fm_psg) at 006c
+put seq 02 (BGM.song_blob_pcm) at 00d8
+put seq 03 (SE.group_se) at 0108
+writing out.bin ...
+writing out_pcm.bin ...
+PCM data size: 2400 bytes (max 4161536)
+Gaps: 0 bytes, largest 0
+writing out.inc ...
+writing out.h ...
+wrote out.bin: cksum 4250011974 294
+wrote out.h: cksum 1490229061 151
+wrote out.inc: cksum 2139894077 109
+wrote out_pcm.bin: cksum 1545967006 2400
+$ ctrmml-cmd mdslink --output out.bin out_pcm.bin syntax_error.mml
+[1/1] syntax_error.mml
+stderr: syntax_error.mml:2:13: unknown MML command
+stderr: A c d {e/f} z
+stderr:             ^
+exit code 1
+$ ctrmml-cmd mdslink no_such_file.mds
+[1/1] no_such_file.mds
+stderr: Couldn't open no_such_file.mds
+exit code 1
+$ ctrmml-cmd mdslink -o
+[1/1] -o
+stderr: failed to open file
+exit code 1
+$ ctrmml-cmd quickrom --out out.bin song_blob_pcm/song_blob_pcm.mml
+[1/1] song_blob_pcm/song_blob_pcm.mml
+replace seq+000c with 0000 (Envelope)
+replace seq+000e with 0001 (PCM header)
+replace seq+0010 with 0002 (PCM header)
+put seq 01 (BGM.song_blob_pcm) at 0036
+wrote out.bin
+rom         67936 / 4194304 bytes (1.62%)
+  driver     32768 bytes  [0x00000-0x07fff]
+  seq          116 bytes  [0x08000-0x08073]
+  pcm         2400 bytes  [0x10000-0x1095f]
+  ids     BGM 1..1, SE none
+wrote out.bin: cksum 2970040791 67936
+$ ctrmml-cmd quickrom --out out.bin group_se.mml song_blob_fm_psg.mml song_blob_pcm/song_blob_pcm.mml
+[1/3] group_se.mml
+replace seq+0008 with 0000 (Envelope)
+[2/3] song_blob_fm_psg.mml
+replace seq+0014 with 0001 (Envelope)
+replace seq+0016 with 0002 (Envelope)
+replace seq+001a with 0003 (Envelope)
+replace seq+0018 with 0004 (Envelope)
+[3/3] song_blob_pcm/song_blob_pcm.mml
+replace seq+000c with 0001 (Envelope)
+replace seq+000e with 0005 (PCM header)
+replace seq+0010 with 0006 (PCM header)
+put seq 01 (BGM.song_blob_fm_psg) at 006c
+put seq 02 (BGM.song_blob_pcm) at 00d8
+put seq 03 (SE.group_se) at 0108
+wrote out.bin
+rom         67936 / 4194304 bytes (1.62%)
+  driver     32768 bytes  [0x00000-0x07fff]
+  seq          294 bytes  [0x08000-0x08125]
+  pcm         2400 bytes  [0x10000-0x1095f]
+  ids     BGM 1..2, SE 3..3
+wrote out.bin: cksum 2388400608 67936
+$ ctrmml-cmd quickrom --out out.bin group_se.mml
+[1/1] group_se.mml
+replace seq+0008 with 0000 (Envelope)
+put seq 01 (SE.group_se) at 000c
+wrote out.bin
+rom         65536 / 4194304 bytes (1.56%)
+  driver     32768 bytes  [0x00000-0x07fff]
+  seq           38 bytes  [0x08000-0x08025]
+  pcm            0 bytes  [0x10000-0x10000]
+  ids     BGM none, SE 1..1
+wrote out.bin: cksum 1037335482 65536
+$ ctrmml-cmd quickrom --bogus
+stderr: unknown option: --bogus
+exit code 1
+$ ctrmml-cmd quickrom --out out.bin
+stderr: Usage:
+stderr:   ctrmml-cmd play <file> [--start line:col] [--follow] [--chip-type ym2612|ym3438]
+stderr:   ctrmml-cmd play --stdin --path <path> [--follow] [--hot-reload]
+stderr:   ctrmml-cmd stop
+stderr:   ctrmml-cmd check [--json] <file>
+stderr:   ctrmml-cmd find-cursor-tick [--stdin --path <path>] [--line N --col M] <file>
+stderr:   ctrmml-cmd mdslink [options] <input files...>
+stderr:   ctrmml-cmd quickrom [--out rom.bin] <input files...>
+stderr:   ctrmml-cmd export <file> --vgm|--wav [--out path] [--chip-type ym2612|ym3438]
+exit code 1
+$ ctrmml-cmd export channel_pan_clear.mml --vgm --out out.vgm
+wrote out.vgm
+$ ctrmml-cmd export channel_pan_clear.mml --wav --out out.wav --chip-type ym3438
+wrote out.wav
+$ ctrmml-cmd export --stdin --path out_song.mml --wav < channel_pan_clear.mml
+wrote out_song.wav
+$ ctrmml-cmd export channel_macro_repro.mml --vgm --out out.vgm
+stderr: :4:9: Panning not supported for PSG channels
+exit code 1
+$ ctrmml-cmd export channel_macro_repro.mml --wav --out out.wav
+stderr: :4:9: Panning not supported for PSG channels
+exit code 1
+$ ctrmml-cmd export channel_pan_clear.mml --chip-type ym1
+stderr: invalid chip type (expected ym2612 or ym3438)
+exit code 1
+$ ctrmml-cmd export channel_pan_clear.mml --out no_such_dir/out.vgm
+stderr: failed to open output file: no_such_dir/out.vgm
+exit code 1
+$ ctrmml-cmd play no_such_file.mml
+stderr: failed to open file
+exit code 1
+$ ctrmml-cmd play channel_pan_clear.mml --hot-reload
+stderr: ctrmml-cmd play: --hot-reload requires --stdin
+exit code 1
+$ ctrmml-cmd play --stdin --hot-reload < syntax_error.mml
+stderr: hot-reload: expected `UPDATE <bytes>`, got `#platform megadrive`
+stderr: ctrmml-cmd play: hot-reload expected initial UPDATE frame
+exit code 1
+$ ctrmml-cmd check no_such_file.mml
+stderr: failed to open file
+exit code 1
+$ ctrmml-cmd --help
+stderr: Usage:
+stderr:   ctrmml-cmd play <file> [--start line:col] [--follow] [--chip-type ym2612|ym3438]
+stderr:   ctrmml-cmd play --stdin --path <path> [--follow] [--hot-reload]
+stderr:   ctrmml-cmd stop
+stderr:   ctrmml-cmd check [--json] <file>
+stderr:   ctrmml-cmd find-cursor-tick [--stdin --path <path>] [--line N --col M] <file>
+stderr:   ctrmml-cmd mdslink [options] <input files...>
+stderr:   ctrmml-cmd quickrom [--out rom.bin] <input files...>
+stderr:   ctrmml-cmd export <file> --vgm|--wav [--out path] [--chip-type ym2612|ym3438]
+exit code 1
+$ ctrmml-cmd no-such-command x
+stderr: Usage:
+stderr:   ctrmml-cmd play <file> [--start line:col] [--follow] [--chip-type ym2612|ym3438]
+stderr:   ctrmml-cmd play --stdin --path <path> [--follow] [--hot-reload]
+stderr:   ctrmml-cmd stop
+stderr:   ctrmml-cmd check [--json] <file>
+stderr:   ctrmml-cmd find-cursor-tick [--stdin --path <path>] [--line N --col M] <file>
+stderr:   ctrmml-cmd mdslink [options] <input files...>
+stderr:   ctrmml-cmd quickrom [--out rom.bin] <input files...>
+stderr:   ctrmml-cmd export <file> --vgm|--wav [--out path] [--chip-type ym2612|ym3438]
+exit code 1
