@@ -26,9 +26,9 @@
 #include <string>
 #include <vector>
 
-#include "ctrmml_player.cpp"
-#include "mml_compile.h"
+#include "song/mml_compile.h"
 #include "song_blob.h"
+#include "wasm/ctrmml_player.cpp"
 
 namespace
 {

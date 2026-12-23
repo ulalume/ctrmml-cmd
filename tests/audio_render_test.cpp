@@ -4,11 +4,11 @@
 #include <iostream>
 #include <vector>
 
-#include "dc_blocker.h"
-#include "lowpass_filter.h"
-#include "mame_sn76496_device.h"
-#include "preview_synth.h"
-#include "ymfm_ym2612_device.h"
+#include "audio/dc_blocker.h"
+#include "audio/lowpass_filter.h"
+#include "audio/mame_sn76496_device.h"
+#include "audio/preview_synth.h"
+#include "audio/ymfm_ym2612_device.h"
 
 namespace
 {

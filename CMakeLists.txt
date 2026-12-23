@@ -42,7 +42,7 @@ add_library(ymfm-core STATIC
   ${ymfm_SOURCE_DIR}/src/ymfm_opn.cpp
   ${ymfm_SOURCE_DIR}/src/ymfm_adpcm.cpp
   ${ymfm_SOURCE_DIR}/src/ymfm_ssg.cpp
-  src/ymfm_explicit_inst.cpp)
+  src/audio/ymfm_explicit_inst.cpp)
 target_include_directories(ymfm-core PUBLIC ${ymfm_SOURCE_DIR}/src)
 
 # The C sources have a library of their own: MSBuild would pass the C++
@@ -55,12 +55,12 @@ target_include_directories(ctrmml-cmd-csources PUBLIC src)
 
 # Song playback and the preview synth, without the compiler, checks and exports.
 add_library(ctrmml-cmd-playback STATIC
-  src/mame_sn76496_device.cpp
-  src/playback.cpp
-  src/preview_synth.cpp
-  src/sound_device.cpp
-  src/vgm_audio_renderer.cpp
-  src/ymfm_ym2612_device.cpp)
+  src/audio/mame_sn76496_device.cpp
+  src/audio/playback.cpp
+  src/audio/preview_synth.cpp
+  src/audio/sound_device.cpp
+  src/audio/vgm_audio_renderer.cpp
+  src/audio/ymfm_ym2612_device.cpp)
 target_link_libraries(ctrmml-cmd-playback PUBLIC ctrmml ymfm-core ctrmml-cmd-csources)
 if(NOT MSVC)
   # No fused multiply-adds: a native build renders the bits of the wasm player.
@@ -79,17 +79,17 @@ add_custom_command(
   VERBATIM)
 
 add_library(ctrmml-cmd-lib STATIC
-  src/binary_file.cpp
-  src/check.cpp
-  src/check_instruments.cpp
-  src/check_tracks.cpp
-  src/cursor_instrument.cpp
-  src/highlight_tracker.cpp
-  src/json_writer.cpp
-  src/mdslink_tool.cpp
-  src/mml_compile.cpp
-  src/rom_builder.cpp
-  src/song_export.cpp
+  src/check/check.cpp
+  src/check/check_instruments.cpp
+  src/check/check_tracks.cpp
+  src/common/binary_file.cpp
+  src/common/json_writer.cpp
+  src/export/mdslink_tool.cpp
+  src/export/rom_builder.cpp
+  src/export/song_export.cpp
+  src/song/cursor_instrument.cpp
+  src/song/highlight_tracker.cpp
+  src/song/mml_compile.cpp
   "${CTRMML_TEMPLATE_SRC}")
 target_link_libraries(ctrmml-cmd-lib PUBLIC ctrmml-cmd-playback)
 
@@ -106,7 +106,7 @@ function(add_output_test name expected)
 endfunction()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
-  add_executable(ctrmml-cmd-wasm src/ctrmml_cmd_wasm_api.cpp)
+  add_executable(ctrmml-cmd-wasm src/wasm/ctrmml_cmd_wasm_api.cpp)
   target_link_libraries(ctrmml-cmd-wasm PRIVATE ctrmml-cmd-lib)
   set_target_properties(ctrmml-cmd-wasm PROPERTIES
     OUTPUT_NAME "ctrmml_cmd"
@@ -123,7 +123,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
     "SHELL:-sASSERTIONS=$<BOOL:${CTRMML_WASM_ASSERTIONS}>"
     "SHELL:-sSTRICT=1")
 
-  add_executable(ctrmml-player src/ctrmml_player.cpp)
+  add_executable(ctrmml-player src/wasm/ctrmml_player.cpp)
   target_link_libraries(ctrmml-player PRIVATE ctrmml-cmd-playback)
   set_target_properties(ctrmml-player PROPERTIES
     OUTPUT_NAME "ctrmml_player"
@@ -153,10 +153,10 @@ else()
   FetchContent_MakeAvailable(miniaudio)
 
   add_executable(ctrmml-cmd
-    src/audio_output.cpp
-    src/cli_options.cpp
-    src/main.cpp
-    src/play_command.cpp)
+    src/cli/audio_output.cpp
+    src/cli/cli_options.cpp
+    src/cli/main.cpp
+    src/cli/play_command.cpp)
   target_include_directories(ctrmml-cmd PRIVATE ${miniaudio_SOURCE_DIR})
   target_link_libraries(ctrmml-cmd PRIVATE ctrmml-cmd-lib)
   if(WIN32)
@@ -174,7 +174,7 @@ else()
 
     add_executable(wasm-export-api-test
       tests/wasm_export_api_test.cpp
-      src/ctrmml_cmd_wasm_api.cpp)
+      src/wasm/ctrmml_cmd_wasm_api.cpp)
     target_link_libraries(wasm-export-api-test PRIVATE ctrmml-cmd-lib)
     add_test(NAME wasm_export_api COMMAND wasm-export-api-test
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/channel_macro_repro.mml"

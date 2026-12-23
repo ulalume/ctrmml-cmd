@@ -7,9 +7,9 @@
 #include <sstream>
 #include <string>
 
-#include "ctrmml_cmd_wasm_api.h"
 #include "song.h"
 #include "song_blob.h"
+#include "wasm/ctrmml_cmd_wasm_api.h"
 
 namespace
 {
