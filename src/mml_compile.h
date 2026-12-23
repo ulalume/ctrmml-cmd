@@ -2,6 +2,7 @@
 
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "song.h"
@@ -9,13 +10,24 @@
 
 #include "highlight_tracker.h"
 
-struct CompileResult
+//! MML to compile and where it comes from.
+struct MmlSource
 {
-	std::shared_ptr<Song> song;
-	std::shared_ptr<std::map<int, TrackInfo>> tracks;
-	std::shared_ptr<CompileLineMap> lines;
-	std::string error;
+	std::optional<std::string> text; //!< Empty if the file could not be read.
+	std::string base_dir;            //!< The directory of its samples.
+	std::string name;                //!< What error messages call it.
 };
 
-CompileResult compile_mml_file(const std::string& path);
-CompileResult compile_mml_text(const std::string& text, const std::string& base_path, const std::string& display_name);
+MmlSource mml_file(const std::string &path);
+
+//! A song and the tables that map its ticks to source positions.
+struct CompiledSong
+{
+	std::shared_ptr<Song> song;
+	std::map<int, TrackInfo> tracks;
+	CompileLineMap lines;
+};
+
+//! Throws a std::runtime_error with the position, the line and a caret on an
+//! error in the MML.
+CompiledSong compile_mml(const MmlSource &source);

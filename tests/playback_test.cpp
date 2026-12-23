@@ -34,10 +34,7 @@ namespace
 
 	std::shared_ptr<Song> compile(const std::string &text, const std::filesystem::path &dir)
 	{
-		CompileResult result = compile_mml_text(text, dir.string(), "input.mml");
-		if (!result.song)
-			std::cerr << "compile failed: " << result.error << '\n';
-		return result.song;
+		return compile_mml({text, dir.string(), "input.mml"}).song;
 	}
 
 	// Renders until playback stops or `limit_frames` pass.

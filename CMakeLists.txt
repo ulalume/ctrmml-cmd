@@ -84,12 +84,12 @@ set(CTRMML_CMD_CORE_SOURCES
   src/check_note_range.cpp
   src/check_supplemental.cpp
   src/highlight_tracker.cpp
+  src/json_writer.cpp
   src/mml_compile.cpp
   src/mdslink_tool.cpp
   src/rom_builder.cpp
   "${CTRMML_TEMPLATE_SRC}"
-  src/vgm_export.cpp
-  src/wav_export.cpp
+  src/song_export.cpp
   src/ctrmml_cmd.cpp)
 
 # Keep the C sources in their own STATIC library so the project-wide

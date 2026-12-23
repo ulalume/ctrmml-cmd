@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <iostream>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -20,7 +21,7 @@
 #include "mml_compile.h"
 #include "song.h"
 #include "song_blob.h"
-#include "wav_export.h"
+#include "song_export.h"
 
 namespace
 {
@@ -35,61 +36,39 @@ namespace
 		return name + ".wav";
 	}
 
-	bool check_file(const std::string &path, const std::string &write_dir)
+	// The song's WAV, or the error of its playback.
+	std::string render(const std::shared_ptr<Song> &song, std::vector<uint8_t> &wav)
 	{
-		CompileResult compile = compile_mml_file(path);
-		if (!compile.song)
-		{
-			std::cerr << "failed: " << path << ": " << compile.error << '\n';
-			return false;
-		}
-
-		auto copy = std::make_shared<Song>();
 		try
 		{
-			std::vector<uint8_t> blob = serialize_song(*compile.song, true);
-			deserialize_song(blob.data(), blob.size(), *copy);
+			wav = render_wav(song);
+			return std::string();
 		}
 		catch (std::exception &e)
 		{
-			std::cerr << "failed: " << path << ": serialization: " << e.what() << '\n';
-			return false;
+			return e.what();
 		}
+	}
+
+	void check_file(const std::string &path, const std::string &write_dir)
+	{
+		const std::shared_ptr<Song> song = compile_mml(mml_file(path)).song;
+		const std::vector<uint8_t> blob = serialize_song(*song, true);
+		auto copy = std::make_shared<Song>();
+		deserialize_song(blob.data(), blob.size(), *copy);
 		// Its samples come only from the serialized data.
 		if (!copy->get_tag_map().at("include_path").empty())
-		{
-			std::cerr << "failed: " << path << ": the deserialized song has include paths\n";
-			return false;
-		}
+			throw std::runtime_error("the deserialized song has include paths");
 
 		std::vector<uint8_t> direct;
 		std::vector<uint8_t> via_blob;
-		ExportResult direct_result = render_wav(compile.song, direct);
-		ExportResult blob_result = render_wav(copy, via_blob);
-		if (direct_result.ok != blob_result.ok || direct_result.error != blob_result.error)
-		{
-			std::cerr << "differs: " << path << ": direct: "
-								<< (direct_result.ok ? "ok" : direct_result.error) << ", via blob: "
-								<< (blob_result.ok ? "ok" : blob_result.error) << '\n';
-			return false;
-		}
-		if (!write_dir.empty() && blob_result.ok)
-		{
-			std::string error;
-			std::string out = (std::filesystem::path(write_dir) / output_name(path)).string();
-			if (!write_binary_file(out, via_blob, error))
-			{
-				std::cerr << "failed: " << path << ": " << error << '\n';
-				return false;
-			}
-		}
-		if (direct != via_blob)
-		{
-			std::cerr << "differs: " << path << '\n';
-			return false;
-		}
-		std::cout << "ok: " << path << (direct_result.ok ? "" : " (" + direct_result.error + ")") << '\n';
-		return true;
+		const std::string direct_error = render(song, direct);
+		const std::string blob_error = render(copy, via_blob);
+		if (!write_dir.empty() && blob_error.empty())
+			write_binary_file((std::filesystem::path(write_dir) / output_name(path)).string(), via_blob);
+		if (direct_error != blob_error || direct != via_blob)
+			throw std::runtime_error("differs: direct: [" + direct_error + "], via blob: [" + blob_error + "]");
+		std::cout << "ok: " << path << ' ' << direct_error << '\n';
 	}
 }
 
@@ -113,6 +92,16 @@ int main(int argc, char **argv)
 
 	bool ok = true;
 	for (const std::string &file : files)
-		ok &= check_file(file, write_dir);
+	{
+		try
+		{
+			check_file(file, write_dir);
+		}
+		catch (std::exception &e)
+		{
+			std::cerr << "failed: " << file << ": " << e.what() << '\n';
+			ok = false;
+		}
+	}
 	return ok ? 0 : 1;
 }

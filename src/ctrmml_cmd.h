@@ -27,23 +27,12 @@ struct CheckMessage
 		bool ok() const { return errors.empty(); }
 	};
 
-	struct CheckResult
-	{
-		bool ok;
-		std::string error;
-	};
-
-	CheckReport check_file_report(const std::string &path);
-	CheckReport check_text_report(const std::string &text,
-																const std::string &base_dir,
-																const std::string &display_name,
-																CompileResult *out_compile = nullptr);
+	//! Compiles a source and collects its errors and warnings. `path` is what
+	//! messages other than compile errors call it. `out_compiled` gets the song
+	//! if it compiles.
+	CheckReport check(const MmlSource &source, const std::string &path, CompiledSong *out_compiled = nullptr);
 	std::string check_report_json(const CheckReport &report);
-	//! Appends `value` to `out` as a quoted, escaped JSON string.
-	void append_json_string(std::string &out, const std::string &value);
 
-	CheckResult check_file(const std::string &path);
-	CheckResult check_text(const std::string &text,
-												 const std::string &base_dir,
-												 const std::string &display_name);
+	//! A message as `path:line:col: message`, or as the compiler printed it.
+	std::string format_message(const CheckMessage &message);
 }

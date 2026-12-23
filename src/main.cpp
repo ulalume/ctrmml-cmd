@@ -19,12 +19,12 @@
 #include "ctrmml_cmd.h"
 #include "exception_text.h"
 #include "highlight_tracker.h"
+#include "json_writer.h"
 #include "mdslink_tool.h"
 #include "mml_compile.h"
 #include "rom_builder.h"
+#include "song_export.h"
 #include "template_rom_data.h"
-#include "vgm_export.h"
-#include "wav_export.h"
 #include "vgm_audio_renderer.h"
 
 #if defined(_WIN32)
@@ -120,31 +120,20 @@ namespace
 		return FrameOutcome::Update;
 	}
 
-	// Where MML read from stdin resolves its includes and how messages name
-	// it: the directory and absolute path of `--path` when it is given.
-	struct StdinSource
-	{
-		std::string base_dir;
-		std::string display_name;
-	};
-
-	StdinSource stdin_source(const std::string &display_path)
-	{
-		StdinSource source{std::filesystem::current_path().string(), "<stdin>"};
-		if (!display_path.empty())
-		{
-			std::filesystem::path display_fs = std::filesystem::absolute(display_path);
-			source.base_dir = display_fs.parent_path().string();
-			source.display_name = display_fs.string();
-		}
-		return source;
-	}
-
 	std::string read_stdin()
 	{
 		std::ostringstream buffer;
 		buffer << std::cin.rdbuf();
 		return buffer.str();
+	}
+
+	//! MML from stdin, which belongs to `display_path` if that is not empty.
+	MmlSource stdin_source(const std::string &text, const std::string &display_path)
+	{
+		if (display_path.empty())
+			return {text, std::filesystem::current_path().string(), "<stdin>"};
+		const std::filesystem::path path = std::filesystem::absolute(display_path);
+		return {text, path.parent_path().string(), path.string()};
 	}
 
 	bool parse_uint(const std::string &value, uint32_t &out)
@@ -226,28 +215,22 @@ namespace
 
 	void emit_highlight(uint32_t ticks, const std::vector<HighlightPosition> &positions)
 	{
-		std::cout << "{\"type\":\"highlight\",\"ticks\":" << ticks << ",\"positions\":[";
-		for (size_t i = 0; i < positions.size(); ++i)
-		{
-			if (i)
-				std::cout << ',';
-			std::cout << "{\"line\":" << positions[i].line << ",\"col\":" << positions[i].col << "}";
-		}
-		std::cout << "]}\n"
-							<< std::flush;
+		JsonWriter json;
+		json.begin_object().field("type", "highlight").field("ticks", ticks).begin_array("positions");
+		for (const auto &position : positions)
+			json.begin_object().field("line", position.line).field("col", position.col).end_object();
+		std::cout << json.end_array().end_object().str() << std::endl;
 	}
 
 	void emit_playback_error(const std::string &message)
 	{
-		std::string out = R"({"type":"playback_error","message":)";
-		ctrmml_cmd::append_json_string(out, message);
-		out += "}\n";
-		std::cout << out << std::flush;
+		JsonWriter json;
+		json.begin_object().field("type", "playback_error").field("message", message).end_object();
+		std::cout << json.str() << std::endl;
 	}
-
 }
 
-int main(int argc, char **argv)
+static int run(int argc, char **argv)
 {
 	if (argc < 2)
 	{
@@ -297,37 +280,14 @@ int main(int argc, char **argv)
 			print_usage();
 			return 1;
 		}
-		if (use_stdin)
-		{
-			const std::string input = read_stdin();
-			const StdinSource source = stdin_source(display_path);
-			if (json_output)
-			{
-				auto report = ctrmml_cmd::check_text_report(input, source.base_dir, source.display_name);
-				std::cout << ctrmml_cmd::check_report_json(report) << std::endl;
-				return report.ok() ? 0 : 1;
-			}
-			auto result = ctrmml_cmd::check_text(input, source.base_dir, source.display_name);
-			if (!result.ok)
-			{
-				std::cerr << result.error << std::endl;
-				return 1;
-			}
-			return 0;
-		}
+		const MmlSource source = use_stdin ? stdin_source(read_stdin(), display_path) : mml_file(target_file);
+		const std::string path = use_stdin ? source.name : std::filesystem::absolute(target_file).string();
+		const auto report = ctrmml_cmd::check(source, path);
 		if (json_output)
-		{
-			auto report = ctrmml_cmd::check_file_report(target_file);
 			std::cout << ctrmml_cmd::check_report_json(report) << std::endl;
-			return report.ok() ? 0 : 1;
-		}
-		auto result = ctrmml_cmd::check_file(target_file);
-		if (!result.ok)
-		{
-			std::cerr << result.error << std::endl;
-			return 1;
-		}
-		return 0;
+		else if (!report.ok())
+			std::cerr << ctrmml_cmd::format_message(report.errors.front()) << std::endl;
+		return report.ok() ? 0 : 1;
 	}
 
 	if (cmd == "find-cursor-tick")
@@ -372,68 +332,51 @@ int main(int argc, char **argv)
 			return 1;
 		}
 
-		CompileResult compile;
-		if (use_stdin)
+		try
 		{
-			const std::string input = read_stdin();
-			const StdinSource source = stdin_source(display_path);
-			compile = compile_mml_text(input, source.base_dir, source.display_name);
+			const CompiledSong compiled = compile_mml(use_stdin ? stdin_source(read_stdin(), display_path) : mml_file(target_file));
+			JsonWriter json;
+			json.begin_object()
+					.field("cursor_tick", find_cursor_tick(*compiled.song, compiled.lines, line, col))
+					.field("ppqn", compiled.song->get_ppqn())
+					.end_object();
+			std::cout << json.str() << std::endl;
+			return 0;
 		}
-		else
+		catch (std::exception &e)
 		{
-			compile = compile_mml_file(target_file);
-		}
-
-		if (!compile.song || !compile.lines)
-		{
-			std::string err = R"({"error":)";
-			ctrmml_cmd::append_json_string(err, compile.error);
-			err += '}';
-			std::cout << err << std::endl;
+			std::cout << JsonWriter().begin_object().field("error", e.what()).end_object().str() << std::endl;
 			return 1;
 		}
-
-		int32_t tick = find_cursor_tick(*compile.song, *compile.lines, line, col);
-		uint32_t ppqn = compile.song->get_ppqn();
-		std::cout << "{\"cursor_tick\":" << tick << ",\"ppqn\":" << ppqn << "}"
-							<< std::endl;
-		return 0;
 	}
 
 	if (cmd == "mdslink")
 	{
-		MdslinkOptions options;
+		std::vector<std::string> inputs;
+		MdslinkPaths paths;
 		for (int i = 2; i < argc; ++i)
 		{
 			std::string arg = argv[i];
 			if ((arg == "-o" || arg == "--output") && i + 2 < argc)
 			{
-				options.seq_output = argv[++i];
-				options.pcm_output = argv[++i];
+				paths.seq = argv[++i];
+				paths.pcm = argv[++i];
 			}
 			else if ((arg == "-h" || arg == "--c-header") && i + 1 < argc)
 			{
-				options.c_header_output = argv[++i];
+				paths.c_header = argv[++i];
 			}
 			else if ((arg == "-i" || arg == "--asm-header") && i + 1 < argc)
 			{
-				options.asm_header_output = argv[++i];
+				paths.asm_header = argv[++i];
 			}
 			else
 			{
-				options.inputs.push_back(arg);
+				inputs.push_back(arg);
 			}
 		}
 
-		auto result = run_mdslink(options);
-		if (!result.ok)
-		{
-			if (!result.error.empty())
-				std::cerr << result.error << std::endl;
-			else
-				std::cerr << "mdslink failed" << std::endl;
-			return 1;
-		}
+		write_mdslink_output(link_songs(inputs), paths);
 		return 0;
 	}
 
@@ -458,11 +401,11 @@ int main(int argc, char **argv)
 			}
 			else
 			{
-				options.mdslink.inputs.push_back(arg);
+				options.inputs.push_back(arg);
 			}
 		}
 
-		if (options.mdslink.inputs.empty())
+		if (options.inputs.empty())
 		{
 			print_usage();
 			return 1;
@@ -470,7 +413,7 @@ int main(int argc, char **argv)
 
 		if (options.output_rom_path.empty())
 		{
-			auto input_path = std::filesystem::path(options.mdslink.inputs.front());
+			auto input_path = std::filesystem::path(options.inputs.front());
 			auto stem = input_path.stem().string();
 			if (stem.empty())
 				stem = "song";
@@ -528,22 +471,12 @@ int main(int argc, char **argv)
 		if (out_path.empty())
 			out_path = path_for_out.replace_extension(want_wav ? ".wav" : ".vgm").string();
 
-		if (use_stdin)
-		{
-			const std::string input = read_stdin();
-			const StdinSource source = stdin_source(display_path);
-			auto result = want_wav
-									? export_wav_text(input, source.base_dir, source.display_name, out_path, chip_type)
-									: export_vgm_text(input, source.base_dir, source.display_name, out_path);
-			if (!result.ok)
-				std::cerr << result.error << std::endl;
-			return result.ok ? 0 : 1;
-		}
-
-		auto result = want_wav ? export_wav(file, out_path, chip_type) : export_vgm(file, out_path);
-		if (!result.ok)
-			std::cerr << result.error << std::endl;
-		return result.ok ? 0 : 1;
+		const MmlSource source = use_stdin ? stdin_source(read_stdin(), display_path) : mml_file(file);
+		if (want_wav)
+			export_wav(source, out_path, chip_type);
+		else
+			export_vgm(source, out_path);
+		return 0;
 	}
 
 	if (cmd == "play")
@@ -593,46 +526,32 @@ int main(int argc, char **argv)
 			return 1;
 		}
 
-		const StdinSource source = stdin_source(use_stdin ? display_path : std::string());
-
-		CompileResult compile{};
-		if (use_stdin && hot_reload)
+		std::string initial;
+		if (hot_reload)
 		{
-			// In hot-reload mode the first stdin frame carries the initial
-			// MML; subsequent frames are processed by the background reader
-			// (set up below, after we've built the renderer).
-			std::string initial;
-			FrameOutcome outcome = read_framed_update(std::cin, initial);
-			if (outcome != FrameOutcome::Update)
+			// The first stdin frame carries the initial MML; the reader below
+			// processes the others.
+			if (read_framed_update(std::cin, initial) != FrameOutcome::Update)
 			{
 				std::cerr << "ctrmml-cmd play: hot-reload expected initial UPDATE frame\n";
 				return 1;
 			}
-			compile = compile_mml_text(initial, source.base_dir, source.display_name);
 		}
 		else if (use_stdin)
 		{
-			compile = compile_mml_text(read_stdin(), source.base_dir, source.display_name);
+			initial = read_stdin();
 		}
-		else
-		{
-			compile = compile_mml_file(file);
-		}
-		if (!compile.song)
-		{
-			std::cerr << compile.error << std::endl;
-			return 1;
-		}
+		CompiledSong compile = compile_mml(use_stdin ? stdin_source(initial, display_path) : mml_file(file));
 
 		uint32_t start_ticks = 0;
-		if (has_start && compile.song && compile.lines)
+		if (has_start)
 		{
 			if (start_line > 0)
 				--start_line;
 			if (start_col > 0)
 				--start_col;
 			start_ticks = static_cast<uint32_t>(
-					find_cursor_tick(*compile.song, *compile.lines, start_line, start_col));
+					find_cursor_tick(*compile.song, compile.lines, start_line, start_col));
 		}
 
 		VgmAudioRenderer renderer(compile.song, start_ticks);
@@ -690,40 +609,32 @@ int main(int argc, char **argv)
 				}
 				if (next.has_value())
 				{
-					CompileResult fresh = compile_mml_text(*next, source.base_dir, source.display_name);
-					if (fresh.song)
+					// An error leaves the renderer untouched: the previous version
+					// keeps playing until the mistake is fixed.
+					const char *failed = "hot-reload: compile failed: ";
+					try
 					{
+						CompiledSong fresh = compile_mml(stdin_source(*next, display_path));
+						failed = "hot-reload: relink failed: ";
 						auto driver = renderer.get_driver();
-						uint32_t cur = driver ? driver->get_player_ticks() : 0;
-						try
-						{
-							renderer.relink_song(fresh.song, cur);
-							compile = std::move(fresh);
-						}
-						catch (...)
-						{
-							std::cerr << "hot-reload: relink failed: " << current_exception_text() << "\n";
-						}
+						renderer.relink_song(fresh.song, driver ? driver->get_player_ticks() : 0);
+						compile = std::move(fresh);
 					}
-					else
+					catch (...)
 					{
-						// Compile errors leave the running renderer untouched so
-						// the user can keep listening to the previous good
-						// version while fixing the mistake.
-						std::cerr << "hot-reload: compile failed: " << fresh.error
-											<< "\n";
+						std::cerr << failed << current_exception_text() << "\n";
 					}
 				}
 			}
 
-			if (follow && compile.tracks)
+			if (follow)
 			{
 				auto driver = renderer.get_driver();
 				uint32_t ticks = driver ? driver->get_player_ticks() : 0;
 				if (ticks != last_ticks)
 				{
 					last_ticks = ticks;
-					auto positions = collect_highlights(*compile.tracks, ticks, 64);
+					auto positions = collect_highlights(compile.tracks, ticks, 64);
 					emit_highlight(ticks, positions);
 				}
 			}
@@ -747,4 +658,17 @@ int main(int argc, char **argv)
 
 	print_usage();
 	return 1;
+}
+
+int main(int argc, char **argv)
+{
+	try
+	{
+		return run(argc, argv);
+	}
+	catch (...)
+	{
+		std::cerr << current_exception_text() << std::endl;
+		return 1;
+	}
 }
