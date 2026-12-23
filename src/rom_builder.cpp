@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "binary_file.h"
+#include "exception_text.h"
 
 namespace
 {
@@ -410,27 +411,19 @@ RomBuildResult run_rom_build(const RomBuildOptions &options)
 						"Use a marker-enabled template ROM built from the updated MDSDRV."};
 	}
 
-	auto build = build_mdslink_payload(options.mdslink);
-	if (!build.ok)
+	MdslinkOutput linked;
+	try
 	{
-		return {false,
-						build.error,
-						0,
-						0,
-						layout.seq_offset,
-						layout.pcm_offset,
-						layout.seq_size,
-						layout.pcm_size,
-						layout.from_marker,
-						0,
-						0,
-						0,
-						0};
+		linked = link_songs(options.inputs);
+	}
+	catch (std::exception &)
+	{
+		return {false, current_exception_text()};
 	}
 
 	RuntimeConfigValues runtime_values{};
 	std::string config_error;
-	if (!resolve_runtime_config_values(build.payload.asm_header, runtime_values, config_error))
+	if (!resolve_runtime_config_values(linked.asm_header, runtime_values, config_error))
 	{
 		return {false,
 						config_error,
@@ -447,8 +440,8 @@ RomBuildResult run_rom_build(const RomBuildOptions &options)
 						0};
 	}
 
-	const auto seq_size = build.payload.seq_data.size();
-	const auto pcm_size = build.payload.pcm_data.size();
+	const auto seq_size = linked.seq_data.size();
+	const auto pcm_size = linked.pcm_data.size();
 
 	const size_t seq_offset = static_cast<size_t>(layout.seq_offset);
 	const size_t seq_end = seq_offset + seq_size;
@@ -546,11 +539,11 @@ RomBuildResult run_rom_build(const RomBuildOptions &options)
 
 	std::vector<uint8_t> compact_rom(rom.begin(),
 																	 rom.begin() + static_cast<std::ptrdiff_t>(seq_offset));
-	append_payload(compact_rom, seq_offset, options.fill_value, build.payload.seq_data);
+	append_payload(compact_rom, seq_offset, options.fill_value, linked.seq_data);
 	append_payload(compact_rom,
 								 static_cast<size_t>(output_pcm_offset),
 								 options.fill_value,
-								 build.payload.pcm_data);
+								 linked.pcm_data);
 	if (compact_rom.size() & 1u)
 		compact_rom.push_back(options.fill_value);
 	rom = std::move(compact_rom);
@@ -614,22 +607,13 @@ RomBuildResult run_rom_build(const RomBuildOptions &options)
 		rom[kHeaderChecksumOffset + 1] = static_cast<uint8_t>(checksum & 0xffu);
 	}
 
-	std::string io_error;
-	if (!write_binary_file(options.output_rom_path, rom, io_error))
+	try
 	{
-		return {false,
-						io_error,
-						seq_size,
-						pcm_size,
-						layout.seq_offset,
-						output_pcm_offset,
-						layout.seq_size,
-						layout.pcm_size,
-						layout.from_marker,
-						runtime_values.bgm_min,
-						runtime_values.bgm_max,
-						runtime_values.se_min,
-						runtime_values.se_max};
+		write_binary_file(options.output_rom_path, rom);
+	}
+	catch (std::exception &)
+	{
+		return {false, current_exception_text()};
 	}
 
 	return {true,

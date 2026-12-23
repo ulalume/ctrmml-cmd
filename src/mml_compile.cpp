@@ -5,39 +5,21 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
-#include <vector>
+#include <stdexcept>
 
 #include "mml_input.h"
 
 namespace
 {
-	std::string format_input_error(InputError &e, const std::string &filename)
+	std::string format_input_error(InputError &e, const std::string &source_name)
 	{
-		auto ref = e.get_reference();
 		std::string message = e.what();
 		if (!message.empty() && message[0] == ':')
-			message = filename + message;
-		if (ref)
-		{
-			std::string caret(ref->get_column(), ' ');
-			caret.push_back('^');
-			const std::string &line = ref->get_line_contents();
-			if (!line.empty())
-				return message + "\n" + line + "\n" + caret;
-		}
+			message = source_name + message;
+		const auto ref = e.get_reference();
+		if (ref && !ref->get_line_contents().empty())
+			message += "\n" + ref->get_line_contents() + "\n" + std::string(ref->get_column(), ' ') + '^';
 		return message;
-	}
-
-	std::string path_with_trailing_sep(const std::filesystem::path &path)
-	{
-		std::string value = path.string();
-		if (!value.empty())
-		{
-			char last = value.back();
-			if (last != '/' && last != '\\')
-				value.push_back(std::filesystem::path::preferred_separator);
-		}
-		return value;
 	}
 
 	// ctrmml reads the first value of these tags without a check that they
@@ -65,98 +47,66 @@ namespace
 	}
 }
 
-CompileResult compile_mml_text(const std::string &text, const std::string &base_path, const std::string &display_name)
+MmlSource mml_file(const std::string &path)
 {
-	std::istringstream in(text);
-	CompileResult result{};
-	try
-
+	MmlSource source{std::nullopt, std::filesystem::absolute(path).parent_path().string(), path};
+	std::ifstream in(path);
+	if (in)
 	{
-		auto song = std::make_shared<Song>();
-		auto tracks = std::make_shared<std::map<int, TrackInfo>>();
-		auto lines = std::make_shared<CompileLineMap>();
-
-		std::filesystem::path base = std::filesystem::absolute(base_path);
-		song->add_tag("include_path", path_with_trailing_sep(base));
-
-		MML_Input input(song.get());
-
-		std::string line;
-		int line_no = 0;
-		while (std::getline(in, line))
-
-		{
-			try
-
-			{
-				if (!line.empty() && line.back() == '\r')
-					line.pop_back();
-				// One column per character, so that positions match the source.
-				std::replace(line.begin(), line.end(), '\t', ' ');
-				input.read_line(line, line_no);
-				lines->insert({line_no, input.get_track_map()});
-			}
-			catch (InputError &e)
-
-			{
-				result.error = format_input_error(e, display_name);
-				return result;
-			}
-			catch (std::exception &e)
-
-			{
-				result.error = "line " + std::to_string(line_no + 1) + ": " + e.what() + " [" + line + "]";
-				return result;
-			}
-			line_no++;
-		}
-
-		reject_empty_tags(*song, text);
-
-		for (auto it = song->get_track_map().begin(); it != song->get_track_map().end(); ++it)
-
-		{
-			if (it->first >= kChannelTrackCount)
-				break;
-			tracks->emplace(it->first, TrackInfoGenerator(*song, it->second));
-		}
-
-		result.song = song;
-		result.tracks = tracks;
-		result.lines = lines;
-		return result;
+		std::ostringstream text;
+		text << in.rdbuf();
+		source.text = text.str();
 	}
-	catch (InputError &e)
-
-	{
-		result.error = format_input_error(e, display_name);
-	}
-	catch (std::exception &e)
-
-	{
-		result.error = e.what();
-	}
-	catch (...)
-
-	{
-		result.error = "unknown exception during compile";
-	}
-
-	return result;
+	return source;
 }
 
-CompileResult compile_mml_file(const std::string &path)
+CompiledSong compile_mml(const MmlSource &source)
 {
-	std::ifstream in(path);
-	if (!in)
+	if (!source.text)
+		throw std::runtime_error("failed to open file");
 
+	CompiledSong result;
+	result.song = std::make_shared<Song>();
+	try
 	{
-		CompileResult result{};
-		result.error = "failed to open file";
-		return result;
+		// ctrmml appends sample names to the directory.
+		result.song->add_tag("include_path", (std::filesystem::absolute(source.base_dir) / "").string());
+
+		MML_Input input(result.song.get());
+		std::istringstream text(*source.text);
+		std::string line;
+		for (int line_no = 0; std::getline(text, line); line_no++)
+		{
+			if (!line.empty() && line.back() == '\r')
+				line.pop_back();
+			// One column per character, so that positions match the source.
+			std::replace(line.begin(), line.end(), '\t', ' ');
+			try
+			{
+				input.read_line(line, line_no);
+			}
+			catch (InputError &)
+			{
+				throw;
+			}
+			catch (std::exception &e)
+			{
+				throw std::runtime_error("line " + std::to_string(line_no + 1) + ": " + e.what() + " [" + line + "]");
+			}
+			result.lines.emplace(line_no, input.get_track_map());
+		}
+
+		reject_empty_tags(*result.song, *source.text);
+
+		for (auto &[id, track] : result.song->get_track_map())
+		{
+			if (id < kChannelTrackCount)
+				result.tracks.emplace(id, TrackInfoGenerator(*result.song, track));
+		}
 	}
-	std::ostringstream text;
-	text << in.rdbuf();
-	std::filesystem::path base = std::filesystem::absolute(path).parent_path();
-	return compile_mml_text(text.str(), base.string(), path);
+	catch (InputError &e)
+	{
+		throw std::runtime_error(format_input_error(e, source.name));
+	}
+	return result;
 }

@@ -225,19 +225,6 @@ namespace
 		return warnings;
 	}
 
-	std::string format_message_line(const ctrmml_cmd::CheckMessage &msg)
-	{
-		if (!msg.raw.empty())
-			return msg.raw;
-		if (!msg.path.empty() && msg.line && msg.col)
-		{
-			std::ostringstream out;
-			out << msg.path << ':' << msg.line << ':' << msg.col << ": " << msg.message;
-			return out.str();
-		}
-		return msg.message;
-	}
-
 	bool is_same_location(
 			const ctrmml_cmd::CheckMessage &left,
 			const ctrmml_cmd::CheckMessage &right)
@@ -284,85 +271,6 @@ namespace
 		}
 	}
 
-	template <typename CompileFn>
-	ctrmml_cmd::CheckReport build_check_report(
-			const std::string &text,
-			const std::filesystem::path &base_dir,
-			const std::string &display_name,
-			CompileFn compile_fn,
-			CompileResult *out_compile = nullptr)
-	{
-		ctrmml_cmd::CheckReport report{};
-
-		StdoutSilencer stdout_silencer;
-		CompileResult compile{};
-		std::vector<ctrmml_cmd::CheckMessage> warnings;
-		{
-			StderrCapture capture;
-			compile = compile_fn();
-			warnings = parse_warnings(capture.str(), display_name);
-		}
-		report.warnings.insert(report.warnings.end(), warnings.begin(), warnings.end());
-
-		if (!compile.song)
-		{
-			if (!compile.error.empty())
-			{
-				auto message = make_message_from_raw(compile.error, "parse_error", false);
-				if (message.path.empty() || message.line == 0 || message.col == 0)
-				{
-					auto mapped = ctrmml_cmd::SupplementalChecker(text, base_dir)
-																.try_map_locationless_error(display_name, message.message, message.code);
-					if (mapped.has_value())
-					{
-						mapped->raw = format_message_line(*mapped);
-						report.errors.push_back(*mapped);
-					}
-					else
-					{
-						report.errors.push_back(message);
-					}
-				}
-				else
-				{
-					report.errors.push_back(message);
-				}
-			}
-			return report;
-		}
-
-		ctrmml_cmd::SupplementalChecker checker(text, base_dir);
-		auto supplemental_errors = checker.collect_errors(display_name);
-		report.errors.insert(report.errors.end(), supplemental_errors.begin(), supplemental_errors.end());
-		auto channel_warnings = ctrmml_cmd::collect_channel_event_warnings(*compile.song, display_name);
-		report.warnings.insert(report.warnings.end(), channel_warnings.begin(), channel_warnings.end());
-		auto range_warnings = ctrmml_cmd::collect_note_range_warnings(*compile.song, display_name);
-		report.warnings.insert(report.warnings.end(), range_warnings.begin(), range_warnings.end());
-
-		if (report.errors.empty())
-		{
-			auto playback_error = preflight_playback_error(compile.song);
-			if (!playback_error.empty())
-			{
-				auto message = make_message_from_raw(playback_error, "playback_error", true);
-				if (message.path.empty() || message.line == 0 || message.col == 0)
-				{
-					auto mapped = checker.try_map_locationless_error(display_name, message.message, message.code);
-					if (mapped.has_value())
-					{
-						mapped->raw = format_message_line(*mapped);
-						message = *mapped;
-					}
-				}
-				reconcile_preflight_error(report, message);
-			}
-		}
-
-		if (out_compile)
-			*out_compile = std::move(compile);
-		return report;
-	}
-
 	void append_json_messages(std::string &out, const std::vector<ctrmml_cmd::CheckMessage> &messages)
 	{
 		out.push_back('[');
@@ -387,43 +295,71 @@ namespace
 		}
 		out.push_back(']');
 	}
-
-	ctrmml_cmd::CheckResult to_check_result(const ctrmml_cmd::CheckReport &report)
-	{
-		if (report.ok())
-			return {true, std::string()};
-		return {false, format_message_line(report.errors.front())};
-	}
 }
 
 namespace ctrmml_cmd
 {
-	CheckReport check_text_report(const std::string &text,
-																const std::string &base_dir,
-																const std::string &display_name,
-																CompileResult *out_compile)
+	CheckReport check(const MmlSource &source, const std::string &path, CompiledSong *out_compiled)
 	{
-		return build_check_report(
-				text,
-				base_dir,
-				display_name,
-				[&]() { return compile_mml_text(text, base_dir, display_name); },
-				out_compile);
+		CheckReport report{};
+		SupplementalChecker checker(source.text.value_or(std::string()), source.base_dir);
+		// Messages without a position are matched to the instrument they are about.
+		auto locate = [&](CheckMessage message) {
+			if (!message.path.empty() && message.line != 0 && message.col != 0)
+				return message;
+			auto mapped = checker.try_map_locationless_error(path, message.message, message.code);
+			if (!mapped.has_value())
+				return message;
+			mapped->raw = format_message(*mapped);
+			return *mapped;
+		};
+
+		StdoutSilencer stdout_silencer;
+		CompiledSong compiled;
+		{
+			StderrCapture capture;
+			try
+			{
+				compiled = compile_mml(source);
+			}
+			catch (std::exception &e)
+			{
+				report.errors.push_back(locate(make_message_from_raw(e.what(), "parse_error", false)));
+			}
+			report.warnings = parse_warnings(capture.str(), path);
+		}
+		if (!compiled.song)
+			return report;
+
+		auto append = [](std::vector<CheckMessage> &to, const std::vector<CheckMessage> &from) {
+			to.insert(to.end(), from.begin(), from.end());
+		};
+		append(report.errors, checker.collect_errors(path));
+		append(report.warnings, collect_channel_event_warnings(*compiled.song, path));
+		append(report.warnings, collect_note_range_warnings(*compiled.song, path));
+		if (report.errors.empty())
+		{
+			const std::string playback_error = preflight_playback_error(compiled.song);
+			if (!playback_error.empty())
+				reconcile_preflight_error(report, locate(make_message_from_raw(playback_error, "playback_error", true)));
+		}
+
+		if (out_compiled)
+			*out_compiled = std::move(compiled);
+		return report;
 	}
 
-	CheckReport check_file_report(const std::string &path)
+	std::string format_message(const CheckMessage &msg)
 	{
-		std::filesystem::path file_path = std::filesystem::absolute(path);
-		std::ifstream in(path);
-		std::ostringstream buffer;
-		if (in)
-			buffer << in.rdbuf();
-		std::string input = buffer.str();
-		return build_check_report(
-				input,
-				file_path.parent_path(),
-				file_path.string(),
-				[&]() { return compile_mml_file(path); });
+		if (!msg.raw.empty())
+			return msg.raw;
+		if (!msg.path.empty() && msg.line && msg.col)
+		{
+			std::ostringstream out;
+			out << msg.path << ':' << msg.line << ':' << msg.col << ": " << msg.message;
+			return out.str();
+		}
+		return msg.message;
 	}
 
 	std::string check_report_json(const CheckReport &report)
@@ -476,17 +412,5 @@ namespace ctrmml_cmd
 			}
 		}
 		out.push_back('"');
-	}
-
-	CheckResult check_file(const std::string &path)
-	{
-		return to_check_result(check_file_report(path));
-	}
-
-	CheckResult check_text(const std::string &text,
-												 const std::string &base_dir,
-												 const std::string &display_name)
-	{
-		return to_check_result(check_text_report(text, base_dir, display_name));
 	}
 }

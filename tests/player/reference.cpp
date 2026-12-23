@@ -87,14 +87,6 @@ namespace
 		return bytes;
 	}
 
-	std::string read_text(const std::string &path)
-	{
-		std::ifstream in(path);
-		std::ostringstream text;
-		text << in.rdbuf();
-		return text.str();
-	}
-
 	void run(const std::string &command, std::istringstream &args)
 	{
 		if (command == "reset")
@@ -109,9 +101,14 @@ namespace
 		{
 			std::string path;
 			std::getline(args >> std::ws, path);
-			CompileResult result = compile_mml_text(read_text(path),
-					std::filesystem::path(path).parent_path().string(), "input.mml");
-			g_song = result.song;
+			g_song = nullptr;
+			try
+			{
+				g_song = compile_mml(mml_file(path)).song;
+			}
+			catch (std::exception &)
+			{
+			}
 			std::cout << "compile " << (g_song ? 0 : 1) << '\n';
 			return;
 		}

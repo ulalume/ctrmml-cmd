@@ -18,16 +18,15 @@
 #include "platform/mdsdrv.h"
 #include "rom_builder.h"
 #include "song_blob.h"
+#include "song_export.h"
 #include "stringf.h"
 #include "template_rom_data.h"
-#include "vgm_export.h"
-#include "wav_export.h"
 
 namespace
 {
 	Ym2612ChipType g_ym2612_chip_type = Ym2612ChipType::Ym2612;
 
-	CompileResult g_compile;
+	CompiledSong g_compile;
 	std::unique_ptr<MDSDRV_Data> g_instrument_data;
 	bool g_instrument_data_stale = false;
 
@@ -38,12 +37,34 @@ namespace
 	RomBuildResult g_quickrom_result;
 	size_t g_quickrom_rom_size = 0;
 	std::string g_quickrom_info;
-	MdslinkPayload g_mdslink_payload;
+	MdslinkOutput g_mdslink_output;
 	std::string g_mdslink_info;
 
 	void set_error(const std::string &msg)
 	{
 		g_last_error = msg;
+	}
+
+	// Text from the editor, with its samples in `base_dir`.
+	MmlSource mml_text(const char *text, const char *base_dir)
+	{
+		return {text, base_dir, "input.mml"};
+	}
+
+	// Runs a request. Returns 0, or 1 with its exception in g_last_error.
+	template <typename Request>
+	int run(Request request)
+	{
+		try
+		{
+			request();
+			return 0;
+		}
+		catch (...)
+		{
+			set_error(current_exception_text());
+			return 1;
+		}
 	}
 
 	/** Instrument tables of g_compile.song for the JSON queries, read on the
@@ -71,8 +92,8 @@ namespace
 		return g_instrument_data.get();
 	}
 
-	/** Populate MdslinkOptions.inputs from a char** array. Returns false on null entry. */
-	bool populate_inputs(MdslinkOptions &opts, const char **input_paths, int count)
+	/** Fills `inputs` from a char** array. Returns false on null entry. */
+	bool populate_inputs(std::vector<std::string> &inputs, const char **input_paths, int count)
 	{
 		for (int i = 0; i < count; ++i)
 		{
@@ -81,7 +102,7 @@ namespace
 				set_error("null input path");
 				return false;
 			}
-			opts.inputs.push_back(input_paths[i]);
+			inputs.push_back(input_paths[i]);
 		}
 		return true;
 	}
@@ -101,14 +122,9 @@ extern "C" int ctrmml_cmd_wasm_compile(const char *text, const char *base_dir)
 		return 1;
 	}
 
-	g_compile = compile_mml_text(text, base_dir, "input.mml");
+	g_compile = {};
 	g_instrument_data_stale = true;
-	if (!g_compile.song)
-	{
-		set_error(g_compile.error);
-		return 1;
-	}
-	return 0;
+	return run([&] { g_compile = compile_mml(mml_text(text, base_dir)); });
 }
 
 extern "C" const char *ctrmml_cmd_wasm_get_compile_error()
@@ -125,7 +141,7 @@ extern "C" const char *ctrmml_cmd_wasm_check_json(const char *text,
 		return g_check_json_result.c_str();
 	}
 
-	auto report = ctrmml_cmd::check_text_report(text, base_dir, "input.mml", &g_compile);
+	auto report = ctrmml_cmd::check(mml_text(text, base_dir), "input.mml", &g_compile);
 	g_check_json_result = ctrmml_cmd::check_report_json(report);
 	g_instrument_data_stale = true;
 
@@ -173,10 +189,10 @@ extern "C" uint32_t ctrmml_cmd_wasm_get_highlights(uint32_t ticks,
 																											uint32_t *cols,
 																											uint32_t max_entries)
 {
-	if (!g_compile.tracks || !lines || !cols || max_entries == 0)
+	if (!lines || !cols || max_entries == 0)
 		return 0;
 
-	auto positions = collect_highlights(*g_compile.tracks, ticks, max_entries);
+	auto positions = collect_highlights(g_compile.tracks, ticks, max_entries);
 	uint32_t count = static_cast<uint32_t>(positions.size());
 	for (uint32_t i = 0; i < count; ++i)
 	{
@@ -188,9 +204,9 @@ extern "C" uint32_t ctrmml_cmd_wasm_get_highlights(uint32_t ticks,
 
 extern "C" int32_t ctrmml_cmd_wasm_find_cursor_tick(uint32_t line, uint32_t col)
 {
-	if (!g_compile.song || !g_compile.lines)
+	if (!g_compile.song)
 		return -1;
-	return find_cursor_tick(*g_compile.song, *g_compile.lines, line, col);
+	return find_cursor_tick(*g_compile.song, g_compile.lines, line, col);
 }
 
 // ---------------------------------------------------------------------------
@@ -209,13 +225,7 @@ extern "C" int ctrmml_cmd_wasm_export_vgm(const char *text,
 		return 1;
 	}
 
-	auto result = export_vgm_text(text, base_dir, "input.mml", out_path);
-	if (!result.ok)
-	{
-		set_error(result.error);
-		return 1;
-	}
-	return 0;
+	return run([&] { export_vgm(mml_text(text, base_dir), out_path); });
 }
 
 extern "C" void ctrmml_cmd_wasm_set_ym2612_chip_type(int chip_type)
@@ -237,14 +247,7 @@ extern "C" int ctrmml_cmd_wasm_export_wav(const char *text,
 		return 1;
 	}
 
-	auto result = export_wav_text(text, base_dir, "input.mml", out_path,
-			g_ym2612_chip_type);
-	if (!result.ok)
-	{
-		set_error(result.error);
-		return 1;
-	}
-	return 0;
+	return run([&] { export_wav(mml_text(text, base_dir), out_path, g_ym2612_chip_type); });
 }
 
 extern "C" int ctrmml_cmd_wasm_quickrom(const char **input_paths,
@@ -257,12 +260,9 @@ extern "C" int ctrmml_cmd_wasm_quickrom(const char **input_paths,
 		return 1;
 	}
 
-	MdslinkOptions mds_opts;
-	if (!populate_inputs(mds_opts, input_paths, count))
-		return 1;
-
 	RomBuildOptions rom_opts;
-	rom_opts.mdslink = mds_opts;
+	if (!populate_inputs(rom_opts.inputs, input_paths, count))
+		return 1;
 	rom_opts.template_rom_bytes.assign(
 			ctrmml_embedded::kTemplateRomData,
 			ctrmml_embedded::kTemplateRomData + ctrmml_embedded::kTemplateRomSize);
@@ -302,33 +302,19 @@ extern "C" int ctrmml_cmd_wasm_mdslink(const char **input_paths,
 		return 1;
 	}
 
-	MdslinkOptions opts;
-	if (!populate_inputs(opts, input_paths, count))
+	std::vector<std::string> inputs;
+	if (!populate_inputs(inputs, input_paths, count))
 		return 1;
-	opts.seq_output = seq_out;
-	opts.pcm_output = pcm_out;
-	opts.c_header_output = c_header_out;
-	opts.asm_header_output = asm_header_out;
-
-	auto build = build_mdslink_payload(opts);
-	if (!build.ok)
-	{
-		set_error(build.error);
-		return 1;
-	}
-	auto written = write_mdslink_outputs(opts, build.payload);
-	if (!written.ok)
-	{
-		set_error(written.error);
-		return 1;
-	}
-	g_mdslink_payload = std::move(build.payload);
-	return 0;
+	return run([&] {
+		MdslinkOutput output = link_songs(inputs);
+		write_mdslink_output(output, {seq_out, pcm_out, asm_header_out, c_header_out});
+		g_mdslink_output = std::move(output);
+	});
 }
 
 extern "C" const char *ctrmml_cmd_wasm_get_mdslink_info()
 {
-	g_mdslink_info = format_mdslink_build_summary(g_mdslink_payload);
+	g_mdslink_info = format_mdslink_summary(g_mdslink_output);
 	return g_mdslink_info.c_str();
 }
 
@@ -343,7 +329,7 @@ extern "C" const char *ctrmml_cmd_wasm_get_last_error()
 
 extern "C" const char *ctrmml_cmd_wasm_get_track_data_json()
 {
-	if (!g_compile.song || !g_compile.tracks)
+	if (!g_compile.song)
 	{
 		g_track_json = R"({"ppqn":0,"tracks":[]})";
 		return g_track_json.c_str();
@@ -353,7 +339,7 @@ extern "C" const char *ctrmml_cmd_wasm_get_track_data_json()
 	os << "{\"ppqn\":" << g_compile.song->get_ppqn() << ",\"tracks\":[";
 
 	bool first_track = true;
-	for (auto &[track_id, info] : *g_compile.tracks)
+	for (auto &[track_id, info] : g_compile.tracks)
 	{
 		if (!first_track) os << ',';
 		first_track = false;
@@ -477,15 +463,15 @@ namespace
 extern "C" const char *ctrmml_cmd_wasm_find_cursor_channel_json(uint32_t line, uint32_t col)
 {
 	const MDSDRV_Data *ins_data = instrument_data();
-	if (!g_compile.song || !g_compile.lines || !ins_data)
+	if (!g_compile.song || !ins_data)
 	{
 		g_channel_json = "null";
 		return g_channel_json.c_str();
 	}
 
 	// Find which track(s) have content on this line
-	auto line_it = g_compile.lines->find(static_cast<int>(line));
-	if (line_it == g_compile.lines->end())
+	auto line_it = g_compile.lines.find(static_cast<int>(line));
+	if (line_it == g_compile.lines.end())
 	{
 		g_channel_json = "null";
 		return g_channel_json.c_str();
@@ -549,7 +535,7 @@ extern "C" const char *ctrmml_cmd_wasm_find_cursor_channel_json(uint32_t line, u
 		return g_channel_json.c_str();
 	}
 
-	const auto range = track_events_around_line(*g_compile.lines, static_cast<int>(line),
+	const auto range = track_events_around_line(g_compile.lines, static_cast<int>(line),
 			static_cast<uint16_t>(best_track_id));
 	auto is_before_cursor = [&](const Event &event) {
 		const auto &ref = event.reference;

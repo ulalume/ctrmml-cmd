@@ -9,7 +9,7 @@
 
 struct RomBuildOptions
 {
-	MdslinkOptions mdslink;
+	std::vector<std::string> inputs;
 	std::vector<uint8_t> template_rom_bytes;
 	std::string output_rom_path;
 	uint8_t fill_value = 0x00;
