@@ -49,20 +49,11 @@ FetchContent_Declare(
   GIT_REPOSITORY https://github.com/aaronsgiles/ymfm
   GIT_TAG 17decfae857b92ab55fbb30ade2287ace095a381
 )
-FetchContent_Declare(
-  miniaudio
-  GIT_REPOSITORY https://github.com/mackron/miniaudio
-  GIT_TAG 0.11.21
-)
 
 FetchContent_MakeAvailable(ctrmml)
 FetchContent_GetProperties(ymfm)
 if(NOT ymfm_POPULATED)
   FetchContent_Populate(ymfm)
-endif()
-FetchContent_GetProperties(miniaudio)
-if(NOT miniaudio_POPULATED)
-  FetchContent_Populate(miniaudio)
 endif()
 
 if(TARGET ctrmml)
@@ -238,6 +229,17 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
 
 else()
   # ---------- Native build ----------
+
+  # The header alone: a clone of the repository is over 300 MB.
+  FetchContent_Declare(
+    miniaudio
+    URL https://raw.githubusercontent.com/mackron/miniaudio/0.11.21/miniaudio.h
+    URL_HASH SHA256=6b2029714f8634c4d7c70cc042f45074e0565766113fc064f20cd27c986be9c9
+    DOWNLOAD_NO_EXTRACT TRUE
+    DOWNLOAD_DIR "${FETCHCONTENT_BASE_DIR}/miniaudio-src"
+  )
+  FetchContent_MakeAvailable(miniaudio)
+
   add_library(ctrmml-cmd-lib STATIC
     ${CTRMML_CMD_CORE_SOURCES}
     src/audio_output.cpp)
