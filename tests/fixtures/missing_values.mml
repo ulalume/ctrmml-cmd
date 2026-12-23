@@ -1,0 +1,5 @@
+#platform megadrive
+@1 psg 15 /
+*40 c 'write 0x28'
+A 'fm3 0011' c 'fm3' c 'tl1' c 'carry' c *40 *40
+G @1 c 'mode' c

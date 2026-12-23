@@ -232,6 +232,12 @@ exit code 1
 $ ctrmml-cmd check no_such_file.mml
 stderr: failed to open file
 exit code 1
+$ ctrmml-cmd check missing_values.mml
+stderr: <dir>/missing_values.mml:4:16: not enough parameters for 'fm3' command
+exit code 1
+$ ctrmml-cmd check --json missing_values.mml
+{"ok":false,"errors":[{"message":"not enough parameters for 'fm3' command","path":"<dir>/missing_values.mml","line":4,"col":16,"length":1,"code":"playback_error"},{"message":"not enough parameters for 'tl1' command","path":"<dir>/missing_values.mml","line":4,"col":24,"length":1,"code":"playback_error"},{"message":"not enough parameters for 'write' command","path":"<dir>/missing_values.mml","line":3,"col":7,"length":1,"code":"playback_error"},{"message":"not enough parameters for 'mode' command","path":"<dir>/missing_values.mml","line":5,"col":8,"length":1,"code":"playback_error"}],"warnings":[]}
+exit code 1
 $ ctrmml-cmd --help
 stderr: Usage:
 stderr:   ctrmml-cmd play <file> [--start line:col] [--follow] [--chip-type ym2612|ym3438]
