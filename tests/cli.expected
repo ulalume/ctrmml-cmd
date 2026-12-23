@@ -28,6 +28,12 @@ exit code 1
 $ ctrmml-cmd check --json syntax_error_tabs.mml
 {"ok":false,"errors":[{"message":"unknown MML command","path":"syntax_error_tabs.mml","line":2,"col":11,"length":0,"code":"parse_error"}],"warnings":[]}
 exit code 1
+$ ctrmml-cmd check --json empty_command.mml
+{"ok":false,"errors":[{"message":"empty platform command","path":"empty_command.mml","line":2,"col":11,"length":0,"code":"parse_error"}],"warnings":[]}
+exit code 1
+$ ctrmml-cmd check --json empty_instrument.mml
+{"ok":false,"errors":[{"message":"empty instrument @1","path":"empty_instrument.mml","line":2,"col":1,"length":0,"code":"parse_error"}],"warnings":[]}
+exit code 1
 $ ctrmml-cmd check --json positions.mml
 {"ok":true,"errors":[],"warnings":[{"message":"PSG envelope ends without '/': note will cut when the envelope finishes","path":"<dir>/positions.mml","line":8,"col":4,"length":0,"code":"parse_warning"}]}
 $ ctrmml-cmd check channel_pan_clear.mml

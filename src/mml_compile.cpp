@@ -1,6 +1,7 @@
 #include "mml_compile.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -38,10 +39,35 @@ namespace
 		}
 		return value;
 	}
+
+	// ctrmml reads the first value of these tags without a check that they
+	// have one.
+	void reject_empty_tags(Song &song, const std::string &text)
+	{
+		for (const auto &[id, track] : song.get_track_map())
+		{
+			for (const Event &event : track.get_events())
+			{
+				if (event.type == Event::PLATFORM && song.get_platform_command(event.param).empty())
+					throw InputError(event.reference, "empty platform command");
+			}
+		}
+
+		std::istringstream in(text);
+		std::string line;
+		for (int line_no = 0; std::getline(in, line); line_no++)
+		{
+			const std::string key = line.substr(0, line.find_first_of(" \t\r"));
+			uint16_t id = 0;
+			if (std::sscanf(key.c_str(), "@%hu", &id) == 1 && song.check_tag(key) && song.get_tag(key).empty())
+				throw InputError(std::make_shared<InputRef>("", line, line_no, 0), ("empty instrument " + key).c_str());
+		}
+	}
 }
 
-CompileResult compile_mml_internal(std::istream &in, const std::string &base_path, const std::string &display_name)
+CompileResult compile_mml_text(const std::string &text, const std::string &base_path, const std::string &display_name)
 {
+	std::istringstream in(text);
 	CompileResult result{};
 	try
 
@@ -85,6 +111,8 @@ CompileResult compile_mml_internal(std::istream &in, const std::string &base_pat
 			line_no++;
 		}
 
+		reject_empty_tags(*song, text);
+
 		for (auto it = song->get_track_map().begin(); it != song->get_track_map().end(); ++it)
 
 		{
@@ -127,12 +155,8 @@ CompileResult compile_mml_file(const std::string &path)
 		result.error = "failed to open file";
 		return result;
 	}
+	std::ostringstream text;
+	text << in.rdbuf();
 	std::filesystem::path base = std::filesystem::absolute(path).parent_path();
-	return compile_mml_internal(in, base.string(), path);
-}
-
-CompileResult compile_mml_text(const std::string &text, const std::string &base_path, const std::string &display_name)
-{
-	std::istringstream in(text);
-	return compile_mml_internal(in, base_path, display_name);
+	return compile_mml_text(text.str(), base.string(), path);
 }
