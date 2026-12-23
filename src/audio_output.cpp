@@ -1,68 +1,31 @@
 #define MINIAUDIO_IMPLEMENTATION
 #include "audio_output.h"
 
-#include <cstring>
+#include <stdexcept>
 
 #include <miniaudio.h>
 
-AudioOutput::AudioOutput()
-		: device(nullptr), renderer(nullptr), running(false)
+AudioOutput::AudioOutput(VgmAudioRenderer &renderer, uint32_t sample_rate)
+		: renderer(renderer), device(std::make_unique<ma_device>())
 {
-}
-
-AudioOutput::~AudioOutput()
-{
-	stop();
-}
-
-bool AudioOutput::start(VgmAudioRenderer *renderer_in, uint32_t sample_rate)
-{
-	if (running)
-		return true;
-
-	renderer = renderer_in;
-	if (!renderer)
-		return false;
-
-	device = new ma_device;
-
 	ma_device_config config = ma_device_config_init(ma_device_type_playback);
 	config.playback.format = ma_format_s16;
 	config.playback.channels = 2;
 	config.sampleRate = sample_rate;
 	config.dataCallback = &AudioOutput::data_callback;
 	config.pUserData = this;
-
-	if (ma_device_init(nullptr, &config, device) != MA_SUCCESS)
+	if (ma_device_init(nullptr, &config, device.get()) != MA_SUCCESS)
+		throw std::runtime_error("audio output failed");
+	if (ma_device_start(device.get()) != MA_SUCCESS)
 	{
-		delete device;
-		device = nullptr;
-		return false;
+		ma_device_uninit(device.get());
+		throw std::runtime_error("audio output failed");
 	}
-
-	dc_blocker.reset();
-
-	if (ma_device_start(device) != MA_SUCCESS)
-	{
-		ma_device_uninit(device);
-		delete device;
-		device = nullptr;
-		return false;
-	}
-
-	running = true;
-	return true;
 }
 
-void AudioOutput::stop()
+AudioOutput::~AudioOutput()
 {
-	if (!running)
-		return;
-	ma_device_stop(device);
-	ma_device_uninit(device);
-	delete device;
-	device = nullptr;
-	running = false;
+	ma_device_uninit(device.get());
 }
 
 std::unique_lock<std::mutex> AudioOutput::lock_renderer()
@@ -70,40 +33,18 @@ std::unique_lock<std::mutex> AudioOutput::lock_renderer()
 	return std::unique_lock<std::mutex>(renderer_mutex);
 }
 
-void AudioOutput::data_callback(ma_device *dev, void *output, const void *input, uint32_t frame_count)
+void AudioOutput::data_callback(ma_device *device, void *output, const void *, uint32_t frames)
 {
-	(void)input;
-	auto *self = static_cast<AudioOutput *>(dev->pUserData);
-	if (!self)
-	{
-		std::memset(output, 0, frame_count * 2 * sizeof(int16_t));
-		return;
-	}
-	self->fill(static_cast<int16_t *>(output), frame_count);
-}
-
-void AudioOutput::fill(int16_t *output, uint32_t frames)
-{
-	if (!renderer || frames == 0)
-	{
-		std::memset(output, 0, frames * 2 * sizeof(int16_t));
-		return;
-	}
-
-	if (scratch.size() < frames)
-		scratch.resize(frames);
-	std::memset(scratch.data(), 0, frames * sizeof(WAVE_32BS));
-	{
-		const auto lock = lock_renderer();
-		renderer->get_sample(scratch.data(), static_cast<int>(frames));
-	}
-
+	auto &self = *static_cast<AudioOutput *>(device->pUserData);
+	auto *samples = static_cast<int16_t *>(output);
+	const auto lock = self.lock_renderer();
 	for (uint32_t i = 0; i < frames; ++i)
 	{
-		float l, r;
-		dc_blocker.to_output(scratch[i].L, scratch[i].R, l, r);
-		output[i * 2 + 0] = static_cast<int16_t>(l * 32767.0f);
-		output[i * 2 + 1] = static_cast<int16_t>(r * 32767.0f);
+		WAVE_32BS mix{};
+		self.renderer.get_sample(&mix, 1);
+		float left, right;
+		self.dc_blocker.to_output(mix.L, mix.R, left, right);
+		*samples++ = static_cast<int16_t>(left * 32767.0f);
+		*samples++ = static_cast<int16_t>(right * 32767.0f);
 	}
-
 }

@@ -1,12 +1,8 @@
 #pragma once
 
-#include <cstdint>
 #include <memory>
 
-#include <resampler/EmuStructs.h>
-
-class YmfmYm2612Interface;
-class YmfmYm2612Chip;
+#include "sound_device.h"
 
 enum class Ym2612ChipType
 {
@@ -20,26 +16,24 @@ constexpr Ym2612ChipType ym2612_chip_type(int number)
 	return number == 1 ? Ym2612ChipType::Ym3438 : Ym2612ChipType::Ym2612;
 }
 
-class YmfmYm2612Device
+class YmfmYm2612Device : public SoundDevice
 {
 public:
-	explicit YmfmYm2612Device(uint32_t clock, Ym2612ChipType chip_type = Ym2612ChipType::Ym2612);
-	~YmfmYm2612Device();
+	YmfmYm2612Device(uint32_t clock, uint32_t output_rate, Ym2612ChipType chip_type = Ym2612ChipType::Ym2612);
+	~YmfmYm2612Device() override;
 
-	uint32_t sample_rate() const;
-	void write(uint8_t offset, uint8_t data);
-	void render(DEV_SMPL **outputs, uint32_t samples);
-	void set_mute_mask(uint32_t mask);
+	void write(uint8_t port, uint8_t reg, uint8_t data) override;
+	void set_mute_mask(uint32_t mask) override;
 	void set_chip_type(Ym2612ChipType chip_type);
-
-	static void stream_update(void *info, UINT32 samples, DEV_SMPL **outputs);
+	void render(DEV_SMPL **outputs, uint32_t samples) override;
 
 private:
-	uint32_t clock;
-	uint32_t mute_mask;
+	class Chip;
+
+	YmfmYm2612Device(std::unique_ptr<Chip> chip, uint32_t clock, uint32_t output_rate, Ym2612ChipType chip_type);
+
+	std::unique_ptr<Chip> chip;
 	Ym2612ChipType chip_type;
-	uint8_t port0_address;
-	uint8_t key_state[8]; // operator key-on state per channel slot (indexed by 0x28 ch field)
-	std::unique_ptr<YmfmYm2612Interface> interface;
-	std::unique_ptr<YmfmYm2612Chip> chip;
+	uint32_t channels; //!< The channels to render, one bit each.
+	uint8_t keyed_operators[8] = {}; //!< By the channel field of register 0x28.
 };

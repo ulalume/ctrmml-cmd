@@ -2,156 +2,113 @@
 
 #include <ymfm_opn.h>
 
-class YmfmYm2612Interface : public ymfm::ymfm_interface
+namespace
 {
-};
+	constexpr uint16_t kVolume = 0x100;
+	constexpr uint8_t kKeyRegister = 0x28;
+	constexpr int kDacChannel = 5;
+}
 
-class YmfmYm2612Chip : public ymfm::ym2612
+class YmfmYm2612Device::Chip : private ymfm::ymfm_interface, public ymfm::ym2612
 {
 public:
-	using ymfm::ym2612::ym2612;
+	static constexpr uint32_t kAllChannels = fm_engine::ALL_CHANNELS;
 
-	void generate_masked(output_data *output, uint32_t numsamples, uint32_t chanmask,
-			Ym2612ChipType chip_type)
+	Chip() : ymfm::ym2612(static_cast<ymfm::ymfm_interface &>(*this))
 	{
-		chanmask &= fm_engine::ALL_CHANNELS;
-		if (chip_type == Ym2612ChipType::Ym2612 && chanmask == fm_engine::ALL_CHANNELS)
+		reset();
+	}
+
+	//! One sample of the channels in the mask. The YM3438 adds them without
+	//! the discontinuity at zero of the YM2612's DAC.
+	output_data generate_channels(uint32_t channels, Ym2612ChipType type)
+	{
+		output_data output;
+		if (type == Ym2612ChipType::Ym2612 && channels == kAllChannels)
 		{
-			generate(output, numsamples);
-			return;
+			generate(&output);
+			return output;
 		}
-		for (uint32_t samp = 0; samp < numsamples; samp++, output++)
+
+		m_fm.clock(kAllChannels);
+		output.clear();
+		for (int channel = 0; channel < 6; channel++)
 		{
-			m_fm.clock(fm_engine::ALL_CHANNELS);
-
-			const int last_fm_channel = m_dac_enable ? 5 : 6;
-			if (chip_type == Ym2612ChipType::Ym3438)
-			{
-				if (!m_dac_enable)
-				{
-					m_fm.output(output->clear(), 5, 256, chanmask);
-				}
-				else
-				{
-					const int32_t dacval = int16_t(m_dac_data << 7) >> 7;
-					output->data[0] = (chanmask & (1u << 5)) != 0 &&
-							m_fm.regs().ch_output_0(0x102) ? dacval : 0;
-					output->data[1] = (chanmask & (1u << 5)) != 0 &&
-							m_fm.regs().ch_output_1(0x102) ? dacval : 0;
-					m_fm.output(*output, 5, 256, chanmask & ~(1u << 5));
-				}
-
-				output->data[0] = (output->data[0] * 128) / 6;
-				output->data[1] = (output->data[1] * 128) / 6;
+			if ((channels & (1u << channel)) == 0)
 				continue;
-			}
-
-			output->clear();
-			output_data temp;
-			for (int chan = 0; chan < last_fm_channel; chan++)
+			output_data one;
+			one.clear();
+			if (channel == kDacChannel && m_dac_enable)
 			{
-				if ((chanmask & (1u << chan)) == 0)
-					continue;
-
-				m_fm.output(temp.clear(), 5, 256, 1u << chan);
-				output->data[0] += dac_discontinuity(temp.data[0]);
-				output->data[1] += dac_discontinuity(temp.data[1]);
+				const int32_t dac = int16_t(m_dac_data << 7) >> 7;
+				one.data[0] = m_fm.regs().ch_output_0(0x102) ? dac : 0;
+				one.data[1] = m_fm.regs().ch_output_1(0x102) ? dac : 0;
 			}
-
-			if (m_dac_enable && (chanmask & (1u << 5)) != 0)
+			else
 			{
-				const int32_t dacval = dac_discontinuity(int16_t(m_dac_data << 7) >> 7);
-				output->data[0] += m_fm.regs().ch_output_0(0x102) ? dacval : dac_discontinuity(0);
-				output->data[1] += m_fm.regs().ch_output_1(0x102) ? dacval : dac_discontinuity(0);
+				m_fm.output(one, 5, 256, 1u << channel);
 			}
-
-			output->data[0] = (output->data[0] * 128) * 64 / (6 * 65);
-			output->data[1] = (output->data[1] * 128) * 64 / (6 * 65);
+			for (int side = 0; side < 2; side++)
+				output.data[side] += type == Ym2612ChipType::Ym2612 ? dac_discontinuity(one.data[side]) : one.data[side];
 		}
+		for (int32_t &sample : output.data)
+			sample = type == Ym2612ChipType::Ym2612 ? sample * 128 * 64 / (6 * 65) : sample * 128 / 6;
+		return output;
 	}
 };
 
-YmfmYm2612Device::YmfmYm2612Device(uint32_t clock_in, Ym2612ChipType chip_type_in)
-	: clock(clock_in), mute_mask(0), chip_type(chip_type_in), port0_address(0), key_state{},
-	  interface(std::make_unique<YmfmYm2612Interface>()),
-	  chip(std::make_unique<YmfmYm2612Chip>(*interface))
+YmfmYm2612Device::YmfmYm2612Device(uint32_t clock, uint32_t output_rate, Ym2612ChipType type)
+		: YmfmYm2612Device(std::make_unique<Chip>(), clock, output_rate, type)
 {
-	chip->reset();
+}
+
+YmfmYm2612Device::YmfmYm2612Device(std::unique_ptr<Chip> new_chip, uint32_t clock, uint32_t output_rate, Ym2612ChipType type)
+		: SoundDevice(new_chip->sample_rate(clock), output_rate, kVolume), chip(std::move(new_chip)), chip_type(type),
+		  channels(Chip::kAllChannels)
+{
+	start_resampler();
 }
 
 YmfmYm2612Device::~YmfmYm2612Device() = default;
 
-uint32_t YmfmYm2612Device::sample_rate() const
+void YmfmYm2612Device::write(uint8_t port, uint8_t reg, uint8_t data)
 {
-	return chip->sample_rate(clock);
-}
-
-void YmfmYm2612Device::write(uint8_t offset, uint8_t data)
-{
-	// Track port 0 address register to detect key-on register (0x28) writes
-	if (offset == 0)
+	if (port == 0 && reg == kKeyRegister)
 	{
-		port0_address = data;
-	}
-	else if (offset == 1 && port0_address == 0x28)
-	{
-		// Register 0x28: key-on/off
-		// Bits [2:0] = channel (0-2 for port 0, 4-6 for port 1)
-		// Bits [7:4] = operator enable mask
-		const uint8_t ch_raw = data & 0x07;
-		const uint8_t new_ops = data & 0xF0;
-		const uint8_t prev_ops = key_state[ch_raw & 0x07];
-
-		// Find operators that are being newly keyed on (0→1 transition).
-		// Operators already on must not be disturbed (FM3 SP mode).
-		const uint8_t rising = new_ops & ~prev_ops;
-
-		if (rising != 0)
+		const uint8_t channel = data & 0x07;
+		const uint8_t operators = data & 0xf0;
+		const uint8_t starting = operators & ~keyed_operators[channel];
+		if (starting)
 		{
-			// Force key-off only for the operators about to be keyed on,
-			// while preserving any operators that are already sounding.
-			// This lets ymfm see a 1→0→1 transition on just the new
-			// operators so their envelopes restart cleanly.
-			chip->write(0, 0x28);
-			chip->write(1, (prev_ops & ~rising) | ch_raw);
-			YmfmYm2612Chip::output_data dummy;
-			chip->generate(&dummy, 1);
+			// The chip restarts an envelope if it sees the operator keyed off
+			// for a sample. The operators that stay on are left alone.
+			chip->write(0, kKeyRegister);
+			chip->write(1, (keyed_operators[channel] & ~starting) | channel);
+			Chip::output_data ignored;
+			chip->generate(&ignored);
 		}
-
-		key_state[ch_raw & 0x07] = new_ops;
+		keyed_operators[channel] = operators;
 	}
-
-	chip->write(offset, data);
+	chip->write(port * 2, reg);
+	chip->write(port * 2 + 1, data);
 }
 
 void YmfmYm2612Device::render(DEV_SMPL **outputs, uint32_t samples)
 {
-	if (outputs == nullptr || outputs[0] == nullptr || outputs[1] == nullptr)
-		return;
-
-	const uint32_t active_mask = YmfmYm2612Chip::fm_engine::ALL_CHANNELS & ~mute_mask;
-	YmfmYm2612Chip::output_data sample{};
-	for (uint32_t index = 0; index < samples; index++)
+	for (uint32_t i = 0; i < samples; i++)
 	{
-		chip->generate_masked(&sample, 1, active_mask, chip_type);
-		outputs[0][index] = sample.data[0];
-		outputs[1][index] = sample.data[1];
+		const Chip::output_data sample = chip->generate_channels(channels, chip_type);
+		outputs[0][i] = sample.data[0];
+		outputs[1][i] = sample.data[1];
 	}
 }
 
 void YmfmYm2612Device::set_mute_mask(uint32_t mask)
 {
-	mute_mask = mask & YmfmYm2612Chip::fm_engine::ALL_CHANNELS;
+	channels = Chip::kAllChannels & ~mask;
 }
 
-void YmfmYm2612Device::set_chip_type(Ym2612ChipType chip_type_in)
+void YmfmYm2612Device::set_chip_type(Ym2612ChipType type)
 {
-	chip_type = chip_type_in;
-}
-
-void YmfmYm2612Device::stream_update(void *info, UINT32 samples, DEV_SMPL **outputs)
-{
-	if (info == nullptr)
-		return;
-	static_cast<YmfmYm2612Device *>(info)->render(outputs, samples);
+	chip_type = type;
 }

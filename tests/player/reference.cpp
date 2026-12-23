@@ -35,6 +35,7 @@
 
 #include "mml_compile.h"
 #include "playback.h"
+#include "song_blob.h"
 
 namespace
 {
@@ -51,7 +52,7 @@ namespace
 	};
 
 	std::unique_ptr<Playback> g_playback;
-	std::shared_ptr<Song> g_song;
+	std::vector<uint8_t> g_song; // serialized
 	float g_left[Playback::kMaxFrames];
 	float g_right[Playback::kMaxFrames];
 
@@ -101,15 +102,15 @@ namespace
 		{
 			std::string path;
 			std::getline(args >> std::ws, path);
-			g_song = nullptr;
+			g_song.clear();
 			try
 			{
-				g_song = compile_mml(mml_file(path)).song;
+				g_song = serialize_song(*compile_mml(mml_file(path)).song, true);
 			}
 			catch (std::exception &)
 			{
 			}
-			std::cout << "compile " << (g_song ? 0 : 1) << '\n';
+			std::cout << "compile " << (g_song.empty() ? 1 : 0) << '\n';
 			return;
 		}
 
@@ -118,16 +119,16 @@ namespace
 		uint32_t a = 0;
 		uint32_t b = 0;
 		args >> a >> b;
-		if ((command == "load" || command == "relink") && !g_song)
+		if ((command == "load" || command == "relink") && g_song.empty())
 			std::cout << command << " 1 no compiled song\n";
 		else if (command == "load")
 		{
-			const bool ok = playback.load(g_song, a);
+			const bool ok = playback.load(g_song.data(), g_song.size(), a);
 			std::cout << "load " << (ok ? 0 : 1) << ' ' << playback.last_error() << '\n';
 		}
 		else if (command == "relink")
 		{
-			const bool ok = playback.relink(g_song);
+			const bool ok = playback.relink(g_song.data(), g_song.size());
 			std::cout << "relink " << (ok ? 0 : 1) << ' ' << playback.last_error() << '\n';
 		}
 		else if (command == "stop")
@@ -181,7 +182,7 @@ namespace
 			}
 		}
 		else if (command == "preview_mode")
-			preview->set_mode(static_cast<int>(a));
+			preview->set_mode(static_cast<PreviewSynth::Mode>(a));
 		else if (command == "note_on")
 			preview->note_on(static_cast<uint8_t>(a), static_cast<uint8_t>(b));
 		else if (command == "note_on_attenuation")

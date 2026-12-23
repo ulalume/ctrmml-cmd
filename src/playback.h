@@ -11,8 +11,6 @@
 #include "preview_synth.h"
 #include "vgm_audio_renderer.h"
 
-class Song;
-
 //! A song and the preview synth mixed into one output through a DC blocker:
 //! the audio of the player module.
 class Playback
@@ -25,33 +23,28 @@ public:
 	//! text. Returns false if there is no memory for it.
 	bool init(uint32_t sample_rate);
 
-	//! Plays `song` from `start_tick`. Returns false with the reason in
+	//! Plays a song from serialize_song() from `start_tick`. Null `data`
+	//! stands for bytes that did not arrive. Returns false with the reason in
 	//! last_error().
-	bool load(std::shared_ptr<Song> song, uint32_t start_tick);
-	//! As load(), for a song from serialize_song(). Null `data` stands for
-	//! bytes that did not arrive.
 	bool load(const uint8_t *data, size_t size, uint32_t start_tick);
-	//! Swaps the playing song for `song` at the current tick, keeping the
+	//! Swaps the playing song for another at the current tick, keeping the
 	//! sounding notes; does nothing when no song plays. Returns false with the
-	//! reason in last_error(), and stops, if the swap fails.
-	bool relink(std::shared_ptr<Song> song);
-	//! As relink(), for a song from serialize_song(); not read when no song
-	//! plays.
+	//! reason in last_error(). Playback then stops only if the data was good.
 	bool relink(const uint8_t *data, size_t size);
-	void stop();
-	bool is_playing() const;
-	uint32_t ticks() const;
+	void stop() { renderer.reset(); }
+	bool is_playing() const { return renderer && !renderer->is_finished(); }
+	uint32_t ticks() const { return renderer ? renderer->ticks() : 0; }
 	void set_mute_mask(int chip_id, uint32_t mask);
 	void set_ym2612_chip_type(Ym2612ChipType chip_type);
 	void set_stop_at_pcm_end(bool enabled);
 	//! The last load, relink or playback error; empty if none.
-	const std::string &last_error() const;
+	const std::string &last_error() const { return error; }
 
 	//! Starts a new preview synth at `sample_rate`.
 	void preview_init(uint32_t sample_rate);
-	void preview_deinit();
+	void preview_deinit() { preview_synth.reset(); }
 	//! The preview synth; null before preview_init().
-	PreviewSynth *preview();
+	PreviewSynth *preview() { return preview_synth.get(); }
 
 	//! Renders `frames` (1 to kMaxFrames) of the song and the preview, mixed;
 	//! silence when neither plays.

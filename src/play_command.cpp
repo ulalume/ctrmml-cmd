@@ -137,7 +137,7 @@ namespace
 			CompiledSong fresh = compile_mml(source);
 			failed = "hot-reload: relink failed: ";
 			const auto lock = output.lock_renderer();
-			renderer.relink_song(fresh.song, renderer.get_driver()->get_player_ticks());
+			renderer.relink_song(fresh.song);
 			playing = std::move(fresh);
 		}
 		catch (...)
@@ -198,45 +198,47 @@ int run_play(const CliArgs &args)
 		song = compile_mml(input.read());
 	}
 
-	VgmAudioRenderer renderer(song.song, start_tick(song, start));
+	VgmAudioRenderer renderer(song.song, kSampleRate, start_tick(song, start));
 	renderer.set_ym2612_chip_type(chip_type);
-	renderer.setup_stream(kSampleRate);
 
 	stop_on_signals();
-	AudioOutput output;
-	if (!output.start(&renderer, kSampleRate))
-		throw std::runtime_error("audio output failed");
-	write_pid();
-	if (hot_reload)
-		start_update_reader();
-
-	std::optional<uint32_t> last_ticks;
-	while (!g_stop_requested.load())
 	{
-		if (const auto text = take_update())
-			hot_reload_song(input.stdin_source(*text), song, renderer, output);
+		AudioOutput output(renderer, kSampleRate);
+		write_pid();
+		if (hot_reload)
+			start_update_reader();
 
-		uint32_t ticks = 0;
+		std::optional<uint32_t> last_ticks;
+		while (!g_stop_requested.load())
 		{
-			const auto lock = output.lock_renderer();
-			if (renderer.is_finished())
-				break;
-			ticks = renderer.get_driver()->get_player_ticks();
+			if (const auto text = take_update())
+				hot_reload_song(input.stdin_source(*text), song, renderer, output);
+
+			uint32_t ticks = 0;
+			{
+				const auto lock = output.lock_renderer();
+				if (renderer.is_finished())
+					break;
+				ticks = renderer.ticks();
+			}
+			if (follow && ticks != last_ticks)
+			{
+				last_ticks = ticks;
+				print_highlight(ticks, song);
+			}
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
 		}
-		if (follow && ticks != last_ticks)
-		{
-			last_ticks = ticks;
-			print_highlight(ticks, song);
-		}
-		std::this_thread::sleep_for(std::chrono::milliseconds(10));
 	}
 
-	output.stop();
-	if (follow && !renderer.last_error().empty())
+	if (!renderer.last_error().empty())
 	{
-		JsonWriter json;
-		json.begin_object().field("type", "playback_error").field("message", renderer.last_error()).end_object();
-		std::cout << json.str() << std::endl;
+		std::cout << "Playback error: " << renderer.last_error() << std::endl;
+		if (follow)
+		{
+			JsonWriter json;
+			json.begin_object().field("type", "playback_error").field("message", renderer.last_error()).end_object();
+			std::cout << json.str() << std::endl;
+		}
 	}
 	std::error_code ignored;
 	std::filesystem::remove(pid_path(), ignored);
