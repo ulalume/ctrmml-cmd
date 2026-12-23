@@ -258,7 +258,7 @@ else()
 
   if(BUILD_TESTING)
     find_program(CTRMML_BASH bash)
-    if(CTRMML_BASH)
+    if(CTRMML_BASH AND NOT WIN32)
       add_test(NAME cli
         COMMAND ${CTRMML_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli.sh" $<TARGET_FILE:ctrmml-cmd>)
       set_tests_properties(cli PROPERTIES TIMEOUT 60)
