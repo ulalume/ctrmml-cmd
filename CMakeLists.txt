@@ -84,6 +84,7 @@ set(CTRMML_CMD_CORE_SOURCES
   src/check_note_range.cpp
   src/check_supplemental.cpp
   src/highlight_tracker.cpp
+  src/json_writer.cpp
   src/mml_compile.cpp
   src/mdslink_tool.cpp
   src/rom_builder.cpp

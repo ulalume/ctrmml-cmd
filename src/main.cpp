@@ -19,6 +19,7 @@
 #include "ctrmml_cmd.h"
 #include "exception_text.h"
 #include "highlight_tracker.h"
+#include "json_writer.h"
 #include "mdslink_tool.h"
 #include "mml_compile.h"
 #include "rom_builder.h"
@@ -214,25 +215,19 @@ namespace
 
 	void emit_highlight(uint32_t ticks, const std::vector<HighlightPosition> &positions)
 	{
-		std::cout << "{\"type\":\"highlight\",\"ticks\":" << ticks << ",\"positions\":[";
-		for (size_t i = 0; i < positions.size(); ++i)
-		{
-			if (i)
-				std::cout << ',';
-			std::cout << "{\"line\":" << positions[i].line << ",\"col\":" << positions[i].col << "}";
-		}
-		std::cout << "]}\n"
-							<< std::flush;
+		JsonWriter json;
+		json.begin_object().field("type", "highlight").field("ticks", ticks).begin_array("positions");
+		for (const auto &position : positions)
+			json.begin_object().field("line", position.line).field("col", position.col).end_object();
+		std::cout << json.end_array().end_object().str() << std::endl;
 	}
 
 	void emit_playback_error(const std::string &message)
 	{
-		std::string out = R"({"type":"playback_error","message":)";
-		ctrmml_cmd::append_json_string(out, message);
-		out += "}\n";
-		std::cout << out << std::flush;
+		JsonWriter json;
+		json.begin_object().field("type", "playback_error").field("message", message).end_object();
+		std::cout << json.str() << std::endl;
 	}
-
 }
 
 static int run(int argc, char **argv)
@@ -340,15 +335,17 @@ static int run(int argc, char **argv)
 		try
 		{
 			const CompiledSong compiled = compile_mml(use_stdin ? stdin_source(read_stdin(), display_path) : mml_file(target_file));
-			std::cout << "{\"cursor_tick\":" << find_cursor_tick(*compiled.song, compiled.lines, line, col)
-								<< ",\"ppqn\":" << compiled.song->get_ppqn() << "}" << std::endl;
+			JsonWriter json;
+			json.begin_object()
+					.field("cursor_tick", find_cursor_tick(*compiled.song, compiled.lines, line, col))
+					.field("ppqn", compiled.song->get_ppqn())
+					.end_object();
+			std::cout << json.str() << std::endl;
 			return 0;
 		}
 		catch (std::exception &e)
 		{
-			std::string err = R"({"error":)";
-			ctrmml_cmd::append_json_string(err, e.what());
-			std::cout << err << '}' << std::endl;
+			std::cout << JsonWriter().begin_object().field("error", e.what()).end_object().str() << std::endl;
 			return 1;
 		}
 	}

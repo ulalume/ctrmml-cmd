@@ -20,6 +20,7 @@
 #include "check_channel_events.h"
 #include "check_note_range.h"
 #include "check_supplemental.h"
+#include "json_writer.h"
 #include "mml_compile.h"
 #include "vgm_audio_renderer.h"
 
@@ -271,29 +272,21 @@ namespace
 		}
 	}
 
-	void append_json_messages(std::string &out, const std::vector<ctrmml_cmd::CheckMessage> &messages)
+	void write_messages(JsonWriter &json, const char *key, const std::vector<ctrmml_cmd::CheckMessage> &messages)
 	{
-		out.push_back('[');
-		for (size_t i = 0; i < messages.size(); ++i)
+		json.begin_array(key);
+		for (const auto &message : messages)
 		{
-			if (i)
-				out.push_back(',');
-			out.push_back('{');
-			out += "\"message\":";
-			ctrmml_cmd::append_json_string(out, messages[i].message);
-			out += ",\"path\":";
-			ctrmml_cmd::append_json_string(out, messages[i].path);
-			out += ",\"line\":";
-			out += std::to_string(messages[i].line);
-			out += ",\"col\":";
-			out += std::to_string(messages[i].col);
-			out += ",\"length\":";
-			out += std::to_string(messages[i].length);
-			out += ",\"code\":";
-			ctrmml_cmd::append_json_string(out, messages[i].code);
-			out.push_back('}');
+			json.begin_object()
+					.field("message", message.message)
+					.field("path", message.path)
+					.field("line", message.line)
+					.field("col", message.col)
+					.field("length", message.length)
+					.field("code", message.code)
+					.end_object();
 		}
-		out.push_back(']');
+		json.end_array();
 	}
 }
 
@@ -364,53 +357,10 @@ namespace ctrmml_cmd
 
 	std::string check_report_json(const CheckReport &report)
 	{
-		std::string out;
-		out += "{\"ok\":";
-		out += report.ok() ? "true" : "false";
-		out += ",\"errors\":";
-		append_json_messages(out, report.errors);
-		out += ",\"warnings\":";
-		append_json_messages(out, report.warnings);
-		out += '}';
-		return out;
-	}
-
-	void append_json_string(std::string &out, const std::string &value)
-	{
-		out.push_back('"');
-		for (unsigned char c : value)
-		{
-			switch (c)
-			{
-			case '\\':
-				out += "\\\\";
-				break;
-			case '"':
-				out += "\\\"";
-				break;
-			case '\n':
-				out += "\\n";
-				break;
-			case '\r':
-				out += "\\r";
-				break;
-			case '\t':
-				out += "\\t";
-				break;
-			default:
-				if (c < 0x20)
-				{
-					char buf[7];
-					std::snprintf(buf, sizeof(buf), "\\u%04x", c);
-					out += buf;
-				}
-				else
-				{
-					out.push_back(static_cast<char>(c));
-				}
-				break;
-			}
-		}
-		out.push_back('"');
+		JsonWriter json;
+		json.begin_object().field("ok", report.ok());
+		write_messages(json, "errors", report.errors);
+		write_messages(json, "warnings", report.warnings);
+		return json.end_object().str();
 	}
 }

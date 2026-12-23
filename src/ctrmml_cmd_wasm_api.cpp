@@ -5,7 +5,6 @@
 #include <filesystem>
 #include <memory>
 #include <new>
-#include <sstream>
 #include <string>
 #include <vector>
 
@@ -13,6 +12,7 @@
 #include "exception_text.h"
 #include "highlight_tracker.h"
 #include "input.h"
+#include "json_writer.h"
 #include "mdslink_tool.h"
 #include "mml_compile.h"
 #include "platform/mdsdrv.h"
@@ -335,47 +335,36 @@ extern "C" const char *ctrmml_cmd_wasm_get_track_data_json()
 		return g_track_json.c_str();
 	}
 
-	std::ostringstream os;
-	os << "{\"ppqn\":" << g_compile.song->get_ppqn() << ",\"tracks\":[";
-
-	bool first_track = true;
-	for (auto &[track_id, info] : g_compile.tracks)
+	JsonWriter json;
+	json.begin_object().field("ppqn", g_compile.song->get_ppqn()).begin_array("tracks");
+	for (const auto &[track_id, info] : g_compile.tracks)
 	{
-		if (!first_track) os << ',';
-		first_track = false;
-
-		os << "{\"id\":" << track_id
-		   << ",\"length\":" << info.length
-		   << ",\"loop_start\":" << info.loop_start
-		   << ",\"loop_length\":" << info.loop_length
-		   << ",\"events\":[";
-
-		bool first_event = true;
-		for (auto &[tick, ev] : info.events)
+		json.begin_object()
+				.field("id", track_id)
+				.field("length", info.length)
+				.field("loop_start", info.loop_start)
+				.field("loop_length", info.loop_length)
+				.begin_array("events");
+		for (const auto &[tick, event] : info.events)
 		{
-			if (!first_event) os << ',';
-			first_event = false;
-
-			os << "{\"tick\":" << tick
-			   << ",\"note\":" << ev.note
-			   << ",\"on_time\":" << ev.on_time
-			   << ",\"off_time\":" << ev.off_time
-			   << ",\"instrument\":" << ev.instrument
-			   << ",\"volume\":" << ev.volume
-			   << ",\"transpose\":" << ev.transpose
-			   << ",\"is_tie\":" << (ev.is_tie ? "true" : "false")
-			   << ",\"is_slur\":" << (ev.is_slur ? "true" : "false")
-			   << ",\"coarse_volume\":" << (ev.coarse_volume_flag ? "true" : "false")
-			   << ",\"pitch_envelope\":" << ev.pitch_envelope
-			   << ",\"portamento\":" << ev.portamento
-			   << '}';
+			json.begin_object()
+					.field("tick", tick)
+					.field("note", event.note)
+					.field("on_time", event.on_time)
+					.field("off_time", event.off_time)
+					.field("instrument", event.instrument)
+					.field("volume", event.volume)
+					.field("transpose", event.transpose)
+					.field("is_tie", event.is_tie)
+					.field("is_slur", event.is_slur)
+					.field("coarse_volume", event.coarse_volume_flag)
+					.field("pitch_envelope", event.pitch_envelope)
+					.field("portamento", event.portamento)
+					.end_object();
 		}
-
-		os << "]}";
+		json.end_array().end_object();
 	}
-
-	os << "]}";
-	g_track_json = os.str();
+	g_track_json = json.end_array().end_object().str();
 	return g_track_json.c_str();
 }
 
@@ -416,16 +405,12 @@ namespace
 		}
 	}
 
-	// Writes `,"data":[...]`.
-	void write_data_array(std::ostringstream &os, const std::vector<uint8_t> &data)
+	void write_data(JsonWriter &json, const std::vector<uint8_t> &data)
 	{
-		os << ",\"data\":[";
-		for (size_t i = 0; i < data.size(); ++i)
-		{
-			if (i > 0) os << ',';
-			os << static_cast<int>(data[i]);
-		}
-		os << ']';
+		json.begin_array("data");
+		for (uint8_t byte : data)
+			json.value(byte);
+		json.end_array();
 	}
 
 	struct TrackEventRange
@@ -653,23 +638,18 @@ extern "C" const char *ctrmml_cmd_wasm_find_cursor_channel_json(uint32_t line, u
 		}
 	}
 
-	std::ostringstream os;
-	os << "{\"track_id\":" << best_track_id
-	   << ",\"instrument_id\":" << ins_id
-	   << ",\"instrument_type\":\"" << instrument_type_name(type_it->second) << "\"";
-
+	JsonWriter json;
+	json.begin_object()
+			.field("track_id", best_track_id)
+			.field("instrument_id", ins_id)
+			.field("instrument_type", instrument_type_name(type_it->second));
 	if (!effective_data.empty())
-		write_data_array(os, effective_data);
-
+		write_data(json, effective_data);
 	if (fm3_flags >= 0)
-		os << ",\"fm3_flags\":" << fm3_flags;
-
-	// Octave derived from last note event (note / 12). Default = MML o6 (DEFAULT_OCTAVE=5).
-	int octave = (last_note >= 0) ? (last_note / 12) : 5;
-	os << ",\"octave\":" << octave;
-
-	os << '}';
-	g_channel_json = os.str();
+		json.field("fm3_flags", fm3_flags);
+	// The octave of the last note, or that of MML o6 before any note.
+	json.field("octave", last_note >= 0 ? last_note / 12 : 5);
+	g_channel_json = json.end_object().str();
 	return g_channel_json.c_str();
 }
 
@@ -700,14 +680,11 @@ extern "C" const char *ctrmml_cmd_wasm_get_instrument_data_json(uint16_t ins_id)
 	const auto &data_bank = ins_data->get_data_bank();
 	auto env_it = env_map.find(ins_id);
 
-	std::ostringstream os;
-	os << "{\"instrument_type\":\"" << instrument_type_name(type_it->second) << "\"";
-
+	JsonWriter json;
+	json.begin_object().field("instrument_type", instrument_type_name(type_it->second));
 	if (env_it != env_map.end() && env_it->second >= 0 &&
 		static_cast<size_t>(env_it->second) < data_bank.size())
-		write_data_array(os, data_bank[env_it->second]);
-
-	os << '}';
-	g_ins_json = os.str();
+		write_data(json, data_bank[env_it->second]);
+	g_ins_json = json.end_object().str();
 	return g_ins_json.c_str();
 }
