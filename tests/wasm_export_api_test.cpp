@@ -174,6 +174,23 @@ namespace
 		return ok;
 	}
 
+	bool test_event_positions(const std::filesystem::path &dir)
+	{
+		const std::string text = "#platform megadrive\n" + fm_instrument(1, 4) +
+				"*40 d\n"
+				"*50 e\n"
+				"A @1 c *40\n"  // line 8
+				"A D50 a\n"; // line 9
+		bool ok = ctrmml_cmd_wasm_compile(text.c_str(), dir.string().c_str()) == 0;
+		const std::string json = ctrmml_cmd_wasm_get_track_data_json();
+		for (const char *position : {"\"line\":8,\"col\":5,\"tick\":0,", "\"line\":8,\"col\":7,\"tick\":24,",
+						 "\"line\":9,\"col\":6,\"tick\":48,"})
+			ok &= json.find(position) != std::string::npos;
+		if (!ok)
+			std::cerr << "expected the positions of the events, got " << json << '\n';
+		return ok;
+	}
+
 	bool test_instrument_data_follows_compile(const std::filesystem::path &dir)
 	{
 		const std::string with_two = "#platform megadrive\n" + fm_instrument(1, 4) + fm_instrument(2, 5) + "A @2 c\n";
@@ -219,6 +236,7 @@ int main(int argc, char **argv)
 	ctrmml_cmd_wasm_set_ym2612_chip_type(0);
 	ok &= test_pack_song(clean_text, base_dir);
 	ok &= test_cursor_channel_instrument(output_dir);
+	ok &= test_event_positions(output_dir);
 	ok &= test_instrument_data_follows_compile(output_dir);
 
 	std::filesystem::remove(output_dir / "wasm-bad.wav");

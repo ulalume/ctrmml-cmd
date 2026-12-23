@@ -37,6 +37,7 @@ struct TrackInfo
 		int16_t transpose;
 		uint16_t pitch_envelope;
 		uint16_t portamento;
+		std::shared_ptr<InputRef> position; //!< In the track itself, not in a macro it calls.
 		std::vector<std::shared_ptr<InputRef>> references;
 	};
 

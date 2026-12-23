@@ -66,6 +66,7 @@ void TrackInfoGenerator::write_event()
 		ext.pitch_envelope = get_var(Event::PITCH_ENVELOPE);
 		ext.portamento = get_var(Event::PORTAMENTO);
 		ext.references = get_references();
+		ext.position = ext.references.back();
 		if (get_var(Event::DRUM_MODE))
 			ext.references.push_back(reference);
 		events.emplace(get_play_time(), std::move(ext));

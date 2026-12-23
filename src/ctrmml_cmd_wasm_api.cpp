@@ -241,8 +241,10 @@ extern "C" const char *ctrmml_cmd_wasm_get_track_data_json()
 				.begin_array("events");
 		for (const auto &[tick, event] : info.events)
 		{
-			json.begin_object()
-					.field("tick", tick)
+			json.begin_object();
+			if (event.position)
+				json.field("line", event.position->get_line()).field("col", event.position->get_column());
+			json.field("tick", tick)
 					.field("note", event.note)
 					.field("on_time", event.on_time)
 					.field("off_time", event.off_time)
