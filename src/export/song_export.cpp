@@ -60,7 +60,8 @@ std::vector<uint8_t> render_wav(const std::shared_ptr<Song> &song, Ym2612ChipTyp
 
 	DcBlocker dc_blocker;
 	std::vector<uint8_t> wav(kHeaderSize);
-	wav.reserve(kHeaderSize + kSampleRate * 60 * kFrameSize);
+	// The most there can be: growing would copy the samples, and pages that are never written take no memory.
+	wav.reserve(kHeaderSize + (kMaxFrames + kBufferFrames + kFadeFrames) * kFrameSize);
 	std::vector<WAVE_32BS> samples(kBufferFrames);
 	uint32_t frames = 0;
 	uint32_t faded_frames = 0;
