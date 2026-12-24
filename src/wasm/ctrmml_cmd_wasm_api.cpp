@@ -227,40 +227,26 @@ extern "C" const char *ctrmml_cmd_wasm_get_last_error()
 	return g_last_error.c_str();
 }
 
-extern "C" const char *ctrmml_cmd_wasm_get_track_data_json()
+extern "C" const int32_t *ctrmml_cmd_wasm_get_track_data()
 {
-	JsonWriter json;
-	json.begin_object().field("ppqn", g_compiled.song ? g_compiled.song->get_ppqn() : 0).begin_array("tracks");
+	static std::vector<int32_t> data;
+	data.clear();
+	const auto append = [](auto... values) { (data.push_back(static_cast<int32_t>(values)), ...); };
+
+	append(g_compiled.song ? g_compiled.song->get_ppqn() : 0, g_compiled.tracks.size());
 	for (const auto &[track_id, info] : g_compiled.tracks)
 	{
-		json.begin_object()
-				.field("id", track_id)
-				.field("length", info.length)
-				.field("loop_start", info.loop_start)
-				.field("loop_length", info.loop_length)
-				.begin_array("events");
+		append(track_id, info.length, info.loop_start, info.loop_length, info.events.size());
 		for (const auto &[tick, event] : info.events)
 		{
-			json.begin_object();
+			append(tick, event.note, event.on_time, event.volume, event.transpose, event.instrument);
 			if (event.position)
-				json.field("line", event.position->get_line()).field("col", event.position->get_column());
-			json.field("tick", tick)
-					.field("note", event.note)
-					.field("on_time", event.on_time)
-					.field("off_time", event.off_time)
-					.field("instrument", event.instrument)
-					.field("volume", event.volume)
-					.field("transpose", event.transpose)
-					.field("is_tie", event.is_tie)
-					.field("is_slur", event.is_slur)
-					.field("coarse_volume", event.coarse_volume_flag)
-					.field("pitch_envelope", event.pitch_envelope)
-					.field("portamento", event.portamento)
-					.end_object();
+				append(event.position->get_line(), event.position->get_column());
+			else
+				append(-1, -1);
 		}
-		json.end_array().end_object();
 	}
-	return return_json(json.end_array().end_object().str());
+	return data.data();
 }
 
 extern "C" const char *ctrmml_cmd_wasm_find_cursor_channel_json(uint32_t line, uint32_t col)

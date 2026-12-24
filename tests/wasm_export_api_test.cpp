@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <vector>
@@ -174,7 +175,7 @@ namespace
 		return ok;
 	}
 
-	bool test_event_positions(const std::filesystem::path &dir)
+	bool test_track_data(const std::filesystem::path &dir)
 	{
 		const std::string text = "#platform megadrive\n" + fm_instrument(1, 4) +
 				"*40 d\n"
@@ -182,12 +183,21 @@ namespace
 				"A @1 c *40\n"  // line 8
 				"A D50 a\n"; // line 9
 		bool ok = ctrmml_cmd_wasm_compile(text.c_str(), dir.string().c_str()) == 0;
-		const std::string json = ctrmml_cmd_wasm_get_track_data_json();
-		for (const char *position : {"\"line\":8,\"col\":5,\"tick\":0,", "\"line\":8,\"col\":7,\"tick\":24,",
-						 "\"line\":9,\"col\":6,\"tick\":48,"})
-			ok &= json.find(position) != std::string::npos;
-		if (!ok)
-			std::cerr << "expected the positions of the events, got " << json << '\n';
+		const std::vector<int32_t> expected{
+				24, 1,                      // ppqn, tracks
+				0, 72, -1, 0, 3,            // id, length, loop start, loop length, events
+				0, 60, 24, 0, 0, 1, 8, 5,   // tick, note, on time, volume, transpose, instrument, line, col
+				24, 62, 24, 0, 0, 1, 8, 7,
+				48, 64, 24, 0, 0, 1, 9, 6,
+		};
+		const auto differing = std::mismatch(
+				expected.begin(), expected.end(), ctrmml_cmd_wasm_get_track_data());
+		if (differing.first != expected.end())
+		{
+			std::cerr << "expected " << *differing.first << " at " << differing.first - expected.begin()
+								<< " of the track data, got " << *differing.second << '\n';
+			ok = false;
+		}
 		return ok;
 	}
 
@@ -236,7 +246,7 @@ int main(int argc, char **argv)
 	ctrmml_cmd_wasm_set_ym2612_chip_type(0);
 	ok &= test_pack_song(clean_text, base_dir);
 	ok &= test_cursor_channel_instrument(output_dir);
-	ok &= test_event_positions(output_dir);
+	ok &= test_track_data(output_dir);
 	ok &= test_instrument_data_follows_compile(output_dir);
 
 	std::filesystem::remove(output_dir / "wasm-bad.wav");

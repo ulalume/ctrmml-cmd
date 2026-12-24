@@ -47,9 +47,14 @@ extern "C"
 	const char *ctrmml_cmd_wasm_get_quickrom_info();
 	const char *ctrmml_cmd_wasm_get_mdslink_info();
 
-	// Track data (JSON) — visualization. `line` and `col` of an event are
-	// 0-based and those of its note or macro call in the track itself.
-	const char *ctrmml_cmd_wasm_get_track_data_json();
+	// The compiled song for visualization, as numbers: its ppqn (0 without a
+	// song) and the number of tracks, then for each track
+	//   id, length, loop start, loop length, number of events
+	// and for each of its events
+	//   tick, note, on time, volume, transpose, instrument, line, col
+	// The line and column are 0-based and those of its note or macro call in the
+	// track itself, or -1. The array is valid until the next call.
+	const int32_t *ctrmml_cmd_wasm_get_track_data();
 
 	// Cursor channel info (JSON) — instrument data at cursor position
 	const char *ctrmml_cmd_wasm_find_cursor_channel_json(uint32_t line, uint32_t col);
