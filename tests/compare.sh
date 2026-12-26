@@ -6,7 +6,8 @@ set -uo pipefail
 expected="$1"
 shift
 if [ -n "${UPDATE:-}" ]; then
-	"$@" >"$expected"
+	# The command may read the file.
+	actual="$("$@")" && printf '%s\n' "$actual" >"$expected"
 else
 	"$@" | diff -u "$expected" -
 fi

@@ -1,0 +1,23 @@
+@1 psg 15
+@2 psg 15>8:30
+@3 psg 0>15:4
+@4 psg 15 12
+@10 psg 15 /
+@11 psg 15 / 14
+@12 psg 0
+@13 psg 13>0:4
+@14 psg 15 | 14 15
+@20 fm 0 0
+ 31 0 0 15 0 127 0 1 0 0
+ 31 0 0 15 0 127 0 1 0 0
+ 31 0 0 15 0 127 0 1 0 0
+ 31 0 0 15 0 0 0 1 0 0
+; 30 frames for a quarter note, and 60 from the third measure on
+A t120 @20 o4 l1 r r t60 c c
+G @1 o4 l4 c [d]2 c^4 r
+G @1 l4 c c&d @10 c l8 r *20 l4 @2 c
+H @10 o4 l4 c @11 c @12 c @13 c @14 c1 @10 c8 & @1 c8 r
+I @2 o4 l4 c @3 c @4 c @1 c64
+J @1 o4 l4 D30 a D0
+*20 @1 c
+*30 @1 c

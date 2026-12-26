@@ -1,55 +1,19 @@
 #include "check/check_tracks.h"
 
-#include <functional>
 #include <set>
 #include <unordered_map>
 #include <utility>
 
+#include "check/channel_walker.h"
 #include "platform/mdsdrv.h"
-#include "player.h"
 #include "song/highlight_tracker.h"
 #include "stringf.h"
 #include "track.h"
 
 namespace
 {
-	constexpr int kFirstPsgChannel = 6;
-	constexpr int kLastPsgChannel = 9;
 	constexpr int kLowestRomNote = 0;
 	constexpr int kRomNoteEnd = 94; // SLR - NOTE = 0xe0 - 0x82
-
-	//! Plays a channel once, with the macros it calls. Visits each event with
-	//! its place in the track that holds it.
-	class ChannelWalker : public Basic_Player
-	{
-	public:
-		using Visitor = std::function<void(const Event &event, const Event *source)>;
-
-		ChannelWalker(Song &song, Track &track, Visitor visitor)
-				: Basic_Player(song, track), visit(std::move(visitor))
-		{
-			while (is_enabled())
-				step_event();
-		}
-
-	private:
-		void event_hook() override
-		{
-			if (track_event)
-				visit(event, track_event);
-		}
-
-		bool loop_hook() override
-		{
-			return false;
-		}
-
-		void end_hook() override
-		{
-		}
-
-		Visitor visit;
-	};
 
 	// The tracks that notes in drum mode select. They are tables of notes, not
 	// channels to play.
@@ -133,7 +97,7 @@ namespace ctrmml_cmd
 			const bool is_psg = channel >= kFirstPsgChannel && channel <= kLastPsgChannel;
 			std::set<const Event *> reported_unsupported;
 			bool drum_mode = false;
-			ChannelWalker(song, track, [&](const Event &event, const Event *source) {
+			ChannelWalker(song, track, [&](const Event &event, const Event *source, uint32_t) {
 				const int event_track = event_tracks.at(source);
 				const auto channel_name = [&] {
 					return stringf(" (channel %c", 'A' + channel)

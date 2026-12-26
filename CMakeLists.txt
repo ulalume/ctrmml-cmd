@@ -24,7 +24,7 @@ include(FetchContent)
 FetchContent_Declare(
   ctrmml
   GIT_REPOSITORY https://github.com/ulalume/ctrmml.git
-  GIT_TAG e9877be
+  GIT_TAG 6b26577
 )
 FetchContent_Declare(
   ymfm
@@ -81,6 +81,7 @@ add_custom_command(
 add_library(ctrmml-cmd-lib STATIC
   src/check/check.cpp
   src/check/check_instruments.cpp
+  src/check/check_psg_ends.cpp
   src/check/check_tracks.cpp
   src/common/binary_file.cpp
   src/common/json_writer.cpp

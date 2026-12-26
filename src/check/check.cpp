@@ -7,6 +7,7 @@
 
 #include "audio/vgm_audio_renderer.h"
 #include "check/check_instruments.h"
+#include "check/check_psg_ends.h"
 #include "check/check_tracks.h"
 #include "common/exception_text.h"
 #include "common/json_writer.h"
@@ -69,9 +70,7 @@ namespace
 				if (warning.path.empty())
 					warning.path = path;
 				// The column counts from 0, but the parser has advanced past the
-				// character except for the end of a PSG envelope.
-				if (warning.message.rfind("PSG envelope", 0) == 0)
-					++warning.col;
+				// character.
 				std::getline(in, line);
 			}
 			warnings.push_back(warning);
@@ -156,6 +155,8 @@ namespace ctrmml_cmd
 
 		report.errors = check_instruments(*compiled.song, source, path);
 		check_tracks(*compiled.song, path, report);
+		if (report.errors.empty())
+			check_psg_ends(*compiled.song, path, report);
 		if (report.errors.empty())
 		{
 			const std::string playback_error = find_playback_error(compiled.song);
