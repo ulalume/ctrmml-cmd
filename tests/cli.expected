@@ -35,7 +35,9 @@ $ ctrmml-cmd check --json empty_instrument.mml
 {"ok":false,"errors":[{"message":"empty instrument @1","path":"empty_instrument.mml","line":2,"col":1,"length":0,"code":"parse_error"}],"warnings":[]}
 exit code 1
 $ ctrmml-cmd check --json positions.mml
-{"ok":true,"errors":[],"warnings":[{"message":"PSG envelope ends without '/': note will cut when the envelope finishes","path":"<dir>/positions.mml","line":8,"col":4,"length":0,"code":"parse_warning"}]}
+{"ok":true,"errors":[],"warnings":[]}
+$ ctrmml-cmd check --json psg_end.mml
+{"ok":true,"errors":[],"warnings":[{"message":"PSG envelope @1 cuts this note after 1 of its 30 frames: end it with / to hold the value","path":"<dir>/psg_end.mml","line":17,"col":12,"length":1,"code":"psg_end_warning"},{"message":"PSG envelope @1 cuts this note after 1 of its 30 frames: end it with / to hold the value","path":"<dir>/psg_end.mml","line":17,"col":15,"length":1,"code":"psg_end_warning"},{"message":"PSG envelope @1 cuts this note after 1 of its 60 frames: end it with / to hold the value","path":"<dir>/psg_end.mml","line":17,"col":19,"length":1,"code":"psg_end_warning"},{"message":"PSG envelope @1 cuts this note after 1 of its 30 frames: end it with / to hold the value","path":"<dir>/psg_end.mml","line":18,"col":9,"length":1,"code":"psg_end_warning"},{"message":"PSG envelope @1 cuts this note after 1 of its 90 frames: end it with / to hold the value","path":"<dir>/psg_end.mml","line":18,"col":11,"length":1,"code":"psg_end_warning"},{"message":"PSG envelope @1 cuts this note after 1 of its 60 frames: end it with / to hold the value","path":"<dir>/psg_end.mml","line":22,"col":8,"length":1,"code":"psg_end_warning"},{"message":"PSG envelope @1 cuts this note after 1 of its 30 frames: end it with / to hold the value","path":"<dir>/psg_end.mml","line":19,"col":52,"length":1,"code":"psg_end_warning"}]}
 $ ctrmml-cmd check channel_pan_clear.mml
 $ ctrmml-cmd check channel_direct_psg.mml
 stderr: Playback error: :2:6: Panning not supported for PSG channels
@@ -64,8 +66,6 @@ $ ctrmml-cmd find-cursor-tick --stdin --path
 {"cursor_tick":0,"ppqn":24}
 $ ctrmml-cmd find-cursor-tick --line 8 --col 11 positions.mml
 {"cursor_tick":48,"ppqn":24}
-stderr: :8:3: PSG envelope ends without '/': note will cut when the envelope finishes
-stderr: @2 psg 15 14
 $ ctrmml-cmd find-cursor-tick --line 3x --col two positions.mml
 stderr: Usage:
 stderr:   ctrmml-cmd play <file> [--start line:col] [--follow] [--chip-type ym2612|ym3438]
