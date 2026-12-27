@@ -24,7 +24,7 @@ include(FetchContent)
 FetchContent_Declare(
   ctrmml
   GIT_REPOSITORY https://github.com/ulalume/ctrmml.git
-  GIT_TAG 6b26577
+  GIT_TAG e205597
 )
 FetchContent_Declare(
   ymfm
