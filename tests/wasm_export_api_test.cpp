@@ -201,6 +201,40 @@ namespace
 		return ok;
 	}
 
+	bool expect_vgm_loop(const std::filesystem::path &dir, const std::string &text, uint32_t pass, bool lines_up)
+	{
+		const std::filesystem::path output = dir / "wasm-loop.vgm";
+		const int rc = ctrmml_cmd_wasm_export_vgm(
+				("#platform megadrive\n" + text).c_str(), dir.string().c_str(), output.string().c_str());
+		std::filesystem::remove(output);
+		const uint32_t *loop = ctrmml_cmd_wasm_get_vgm_loop();
+		// Ticks are rounded to frames of 735 samples.
+		const uint32_t difference = loop[0] > pass ? loop[0] - pass : pass - loop[0];
+		if (rc != 0 || difference > 735 * 2 || (loop[1] != 0) != lines_up)
+		{
+			std::cerr << "expected a loop of " << pass << " samples (" << lines_up << "), got " << loop[0]
+								<< " (" << loop[1] << "), rc=" << rc << ": " << text;
+			return false;
+		}
+		return true;
+	}
+
+	// At tempo 120 a quarter note lasts 22050 samples.
+	bool test_vgm_loop(const std::filesystem::path &dir)
+	{
+		bool ok = true;
+		ok &= expect_vgm_loop(dir, "A t120 c4\n", 0, true);
+		ok &= expect_vgm_loop(dir, "A t120 L c2\nB r1 L c2\n", 44100, true);
+		ok &= expect_vgm_loop(dir, "A t120 L c2\nB r1 L c4\n", 44100, true);
+		// The VGM file loops after three and two passes.
+		ok &= expect_vgm_loop(dir, "A t120 L c4\nB r1 L c4.\n", 33075, true);
+		// After 24 minutes
+		ok &= expect_vgm_loop(dir, "A t120 L c:41\nB L c:43\nC L c:40\n", 39506, false);
+		// The loop starts when all channels are in theirs, 24 ticks after B and C.
+		ok &= expect_vgm_loop(dir, "A t120 c4 L c:41\nB L c:43\nC L c:40\n", 37669, false);
+		return ok;
+	}
+
 	bool test_instrument_data_follows_compile(const std::filesystem::path &dir)
 	{
 		const std::string with_two = "#platform megadrive\n" + fm_instrument(1, 4) + fm_instrument(2, 5) + "A @2 c\n";
@@ -247,6 +281,7 @@ int main(int argc, char **argv)
 	ok &= test_pack_song(clean_text, base_dir);
 	ok &= test_cursor_channel_instrument(output_dir);
 	ok &= test_track_data(output_dir);
+	ok &= test_vgm_loop(output_dir);
 	ok &= test_instrument_data_follows_compile(output_dir);
 
 	std::filesystem::remove(output_dir / "wasm-bad.wav");
