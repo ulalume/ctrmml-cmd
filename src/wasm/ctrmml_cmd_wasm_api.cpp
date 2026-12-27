@@ -31,6 +31,7 @@ namespace
 	std::string g_last_error;
 	std::string g_quickrom_info;
 	std::string g_mdslink_info;
+	VgmLoop g_vgm_loop;
 
 	// Returned text lives until the next call that returns JSON.
 	const char *return_json(std::string json)
@@ -180,9 +181,18 @@ extern "C" void ctrmml_cmd_wasm_set_ym2612_chip_type(int chip_type)
 extern "C" int ctrmml_cmd_wasm_export_vgm(const char *text, const char *base_dir, const char *out_path)
 {
 	return run([&] {
+		g_vgm_loop = {};
 		require(out_path);
-		export_vgm(editor_text(text, base_dir), out_path);
+		g_vgm_loop = export_vgm(editor_text(text, base_dir), out_path);
 	});
+}
+
+extern "C" const uint32_t *ctrmml_cmd_wasm_get_vgm_loop()
+{
+	static uint32_t values[2];
+	values[0] = g_vgm_loop.pass;
+	values[1] = g_vgm_loop.lines_up;
+	return values;
 }
 
 extern "C" int ctrmml_cmd_wasm_export_wav(const char *text, const char *base_dir, const char *out_path)

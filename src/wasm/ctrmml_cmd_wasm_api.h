@@ -31,6 +31,10 @@ extern "C"
 	int ctrmml_cmd_wasm_export_vgm(const char *text,
 																 const char *base_dir,
 																 const char *out_path);
+	// Of the last VGM export: the samples at 44100 Hz from the loop point until
+	// every channel has looped (0 without a loop), and whether the loops of all
+	// channels line up at the end of the loop.
+	const uint32_t *ctrmml_cmd_wasm_get_vgm_loop();
 	int ctrmml_cmd_wasm_export_wav(const char *text,
 																 const char *base_dir,
 																 const char *out_path);

@@ -6,6 +6,8 @@
 #include "audio/dc_blocker.h"
 #include "audio/vgm_audio_renderer.h"
 #include "common/binary_file.h"
+#include "driver.h"
+#include "player.h"
 
 namespace
 {
@@ -51,6 +53,43 @@ namespace
 		append_le(out, data_size, 4);
 		return out;
 	}
+
+	uint32_t read_le32(const std::vector<uint8_t> &bytes, size_t at)
+	{
+		return bytes.at(at) | bytes.at(at + 1) << 8 | bytes.at(at + 2) << 16 | static_cast<uint32_t>(bytes.at(at + 3)) << 24;
+	}
+
+	// Plays a song without sound for the length of its VGM file.
+	VgmLoop find_loop(const CompiledSong &compiled, const std::vector<uint8_t> &vgm)
+	{
+		const uint32_t end = read_le32(vgm, 0x18);
+		const uint32_t loop = read_le32(vgm, 0x20);
+		if (!loop)
+			return {};
+		const uint32_t cycle = get_loop_cycle(*compiled.song);
+		if (std::all_of(compiled.tracks.begin(), compiled.tracks.end(), [&](const auto &track) {
+					return track.second.loop_start < 0 || track.second.loop_length == cycle;
+				}))
+			return {loop, true};
+
+		const auto driver = compiled.song->get_platform()->get_driver(kSampleRate, nullptr);
+		driver->play_song(*compiled.song);
+		const uint32_t start = end - loop;
+		uint32_t start_ticks = 0;
+		VgmLoop result;
+		// The steps at the start and at the end of the loop can be later by less than a sample.
+		for (double time = 0; time < end + 1.0;)
+		{
+			const double delta = driver->play_step();
+			if (time < start + 1.0)
+				start_ticks = driver->get_player_ticks();
+			else if (!result.pass && driver->get_loop_count() >= 1)
+				result.pass = static_cast<uint32_t>(time) - start;
+			time += delta;
+		}
+		result.lines_up = driver->get_player_ticks() - start_ticks >= cycle;
+		return result;
+	}
 }
 
 std::vector<uint8_t> render_wav(const std::shared_ptr<Song> &song, Ym2612ChipType chip_type)
@@ -95,8 +134,10 @@ void export_wav(const MmlSource &source, const std::string &out_path, Ym2612Chip
 	write_binary_file(out_path, render_wav(compile_mml(source).song, chip_type));
 }
 
-void export_vgm(const MmlSource &source, const std::string &out_path)
+VgmLoop export_vgm(const MmlSource &source, const std::string &out_path)
 {
-	const std::shared_ptr<Song> song = compile_mml(source).song;
-	write_binary_file(out_path, song->get_platform()->get_export_data(*song, 0));
+	const CompiledSong compiled = compile_mml(source);
+	const std::vector<uint8_t> vgm = compiled.song->get_platform()->get_export_data(*compiled.song, 0);
+	write_binary_file(out_path, vgm);
+	return find_loop(compiled, vgm);
 }
