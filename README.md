@@ -15,6 +15,7 @@ CLI for ctrmml playback, export, and highlight streaming.
   - `--vgm` or `--wav`
   - `--out <path>` (defaults to same dir/name with .vgm/.wav)
   - `--chip-type ym2612|ym3438` (applies to WAV rendering; default `ym2612`)
+  - `--info` (print the [size and length](#info-output) of the VGM file instead of writing one)
 - `mdslink [options] <input files...>`
   - Options:
     - `-o <mdsseq.bin> <mdspcm.bin>` or `--output <mdsseq.bin> <mdspcm.bin>`
@@ -22,13 +23,34 @@ CLI for ctrmml playback, export, and highlight streaming.
     - `-h <mdsseq.h>` or `--c-header <mdsseq.h>`
   - Inputs can be `.mml` or `.mds`
   - Outputs default to `mdsseq.bin` and `mdspcm.bin` in the current working directory
+  - `--info` (print the [sizes](#info-output) instead of writing files)
 - `quickrom [--out <rom.bin>] <input files...>`
   - Generates `mdsseq/mdspcm` from the given `.mml/.mds` inputs and patches them into a template ROM.
+  - `--info` (print the [sizes](#info-output) instead of writing a ROM)
 - `check <path>` or `check --stdin --path <path>`
   - Options:
     - `--json` (emit a JSON report with `errors` and `warnings`; can appear before or after the path)
 - `tracks <path>` or `tracks --stdin --path <path>`
   - Prints the events of the tracks as JSON.
+
+## Info output
+
+`ctrmml-cmd export <path> --info` prints one JSON object:
+
+```json
+{"size":123456,"pcm_size":100000,"intro_samples":44100,"loop_samples":882000,"pass_samples":882000,"lines_up":true}
+```
+
+- `size` and `pcm_size` are bytes of the VGM file, the others samples at 44100 Hz.
+- `intro_samples` lasts up to the loop, or to the end without one.
+- `loop_samples` and `pass_samples` are 0 without a loop. Every channel has looped once after `pass_samples`.
+- `lines_up` is false if the channels are not back at the same places at the end of the loop.
+
+`mdslink --info` and `quickrom --info` print the bytes of their output in the last line. The size of a ROM has unused bytes, that of `mdslink` its headers:
+
+```json
+{"size":90994,"driver_size":32768,"song_size":1706,"pcm_size":25457}
+```
 
 ## Highlight output (when `--follow`)
 

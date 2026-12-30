@@ -59,36 +59,50 @@ namespace
 		return bytes.at(at) | bytes.at(at + 1) << 8 | bytes.at(at + 2) << 16 | static_cast<uint32_t>(bytes.at(at + 3)) << 24;
 	}
 
-	// Plays a song without sound for the length of its VGM file.
-	VgmLoop find_loop(const CompiledSong &compiled, const std::vector<uint8_t> &vgm)
+	// The data blocks come before the first write.
+	size_t pcm_size(const std::vector<uint8_t> &vgm)
 	{
-		const uint32_t end = read_le32(vgm, 0x18);
-		const uint32_t loop = read_le32(vgm, 0x20);
-		if (!loop)
-			return {};
+		size_t size = 0;
+		for (size_t at = 0x34 + read_le32(vgm, 0x34); vgm.at(at) == 0x67;)
+		{
+			const size_t block = 7 + (read_le32(vgm, at + 3) & 0x7fffffff);
+			size += block;
+			at += block;
+		}
+		return size;
+	}
+
+	// Finds how the channels loop. Plays the song without sound for the length
+	// of its VGM file.
+	void find_loops(const CompiledSong &compiled, VgmInfo &info)
+	{
+		if (!info.loop)
+			return;
 		const uint32_t cycle = get_loop_cycle(*compiled.song);
 		if (std::all_of(compiled.tracks.begin(), compiled.tracks.end(), [&](const auto &track) {
 					return track.second.loop_start < 0 || track.second.loop_length == cycle;
 				}))
-			return {loop, true};
+		{
+			info.pass = info.loop;
+			return;
+		}
 
 		const auto driver = compiled.song->get_platform()->get_driver(kSampleRate, nullptr);
 		driver->play_song(*compiled.song);
-		const uint32_t start = end - loop;
+		const uint32_t start = info.intro;
+		const uint32_t end = start + info.loop;
 		uint32_t start_ticks = 0;
-		VgmLoop result;
 		// The steps at the start and at the end of the loop can be later by less than a sample.
 		for (double time = 0; time < end + 1.0;)
 		{
 			const double delta = driver->play_step();
 			if (time < start + 1.0)
 				start_ticks = driver->get_player_ticks();
-			else if (!result.pass && driver->get_loop_count() >= 1)
-				result.pass = static_cast<uint32_t>(time) - start;
+			else if (!info.pass && driver->get_loop_count() >= 1)
+				info.pass = static_cast<uint32_t>(time) - start;
 			time += delta;
 		}
-		result.lines_up = driver->get_player_ticks() - start_ticks >= cycle;
-		return result;
+		info.lines_up = driver->get_player_ticks() - start_ticks >= cycle;
 	}
 }
 
@@ -134,10 +148,17 @@ void export_wav(const MmlSource &source, const std::string &out_path, Ym2612Chip
 	write_binary_file(out_path, render_wav(compile_mml(source).song, chip_type));
 }
 
-VgmLoop export_vgm(const MmlSource &source, const std::string &out_path)
+VgmInfo export_vgm(const MmlSource &source, const std::string &out_path)
 {
 	const CompiledSong compiled = compile_mml(source);
 	const std::vector<uint8_t> vgm = compiled.song->get_platform()->get_export_data(*compiled.song, 0);
-	write_binary_file(out_path, vgm);
-	return find_loop(compiled, vgm);
+	if (!out_path.empty())
+		write_binary_file(out_path, vgm);
+	VgmInfo info;
+	info.size = vgm.size();
+	info.pcm_size = pcm_size(vgm);
+	info.loop = read_le32(vgm, 0x20);
+	info.intro = read_le32(vgm, 0x18) - info.loop;
+	find_loops(compiled, info);
+	return info;
 }

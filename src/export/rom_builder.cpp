@@ -142,7 +142,8 @@ RomSummary build_rom(const std::vector<std::string> &inputs, const std::string &
 	write_be(rom, kHeaderRomEnd, 4, static_cast<uint32_t>(rom.size() - 1));
 	write_be(rom, kHeaderChecksum, 2, checksum(rom));
 
-	write_binary_file(out_path, rom);
+	if (!out_path.empty())
+		write_binary_file(out_path, rom);
 	summary.rom_size = rom.size();
 	return summary;
 }

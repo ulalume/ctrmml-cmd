@@ -93,9 +93,21 @@ namespace
 		return print_song_json(parse_input(args, {}), track_data_json);
 	}
 
+	// Bytes of linked songs. The linker prints lines of its own before this one.
+	void print_link_info(size_t size, size_t driver_size, size_t song_size, size_t pcm_size)
+	{
+		std::cout << JsonWriter().begin_object()
+				.field("size", size)
+				.field("driver_size", driver_size)
+				.field("song_size", song_size)
+				.field("pcm_size", pcm_size)
+				.end_object().str() << std::endl;
+	}
+
 	int run_mdslink(const CliArgs &args)
 	{
 		MdslinkPaths paths;
+		bool info = false;
 		const CliArgs inputs = parse_options(args, {
 				{{"-o", "--output"}, 2, [&](const std::string *values) {
 					paths.seq = values[0];
@@ -103,15 +115,29 @@ namespace
 				}},
 				text_option({"-h", "--c-header"}, paths.c_header),
 				text_option({"-i", "--asm-header"}, paths.asm_header),
+				flag_option({"--info"}, info),
 		});
-		write_mdslink_output(link_songs(inputs), paths);
+		const MdslinkOutput output = link_songs(inputs);
+		if (info)
+		{
+			const size_t song_size = output.seq_data.size();
+			const size_t pcm_size = output.pcm_data.size();
+			const size_t header_size = output.asm_header.size() + output.c_header.size();
+			print_link_info(song_size + pcm_size + header_size, 0, song_size, pcm_size);
+		}
+		else
+			write_mdslink_output(output, paths);
 		return 0;
 	}
 
 	int run_quickrom(const CliArgs &args)
 	{
 		std::string out_path;
-		const CliArgs inputs = parse_options(args, {text_option({"--out"}, out_path)});
+		bool info = false;
+		const CliArgs inputs = parse_options(args, {
+				text_option({"--out"}, out_path),
+				flag_option({"--info"}, info),
+		});
 		for (const std::string &input : inputs)
 		{
 			if (!input.empty() && input[0] == '-')
@@ -119,6 +145,12 @@ namespace
 		}
 		if (inputs.empty())
 			throw UsageError();
+		if (info)
+		{
+			const RomSummary summary = build_rom(inputs, "");
+			print_link_info(summary.rom_size, summary.seq_offset, summary.seq_size, summary.pcm_size);
+			return 0;
+		}
 		if (out_path.empty())
 		{
 			const std::string stem = std::filesystem::path(inputs.front()).stem().string();
@@ -135,14 +167,29 @@ namespace
 		std::string out_path;
 		bool wav = false;
 		bool vgm = false; // the default
+		bool info = false;
 		Ym2612ChipType chip_type = Ym2612ChipType::Ym2612;
 		parse_options({args.begin() + 1, args.end()}, {
 				flag_option({"--vgm"}, vgm),
 				flag_option({"--wav"}, wav),
+				flag_option({"--info"}, info),
 				text_option({"--out"}, out_path),
 				text_option({"--path"}, input.display_path),
 				chip_type_option(chip_type),
 		});
+		if (info)
+		{
+			const VgmInfo vgm_info = export_vgm(input.read(), "");
+			std::cout << JsonWriter().begin_object()
+					.field("size", vgm_info.size)
+					.field("pcm_size", vgm_info.pcm_size)
+					.field("intro_samples", vgm_info.intro)
+					.field("loop_samples", vgm_info.loop)
+					.field("pass_samples", vgm_info.pass)
+					.field("lines_up", vgm_info.lines_up)
+					.end_object().str() << std::endl;
+			return 0;
+		}
 		if (out_path.empty())
 		{
 			std::filesystem::path path = input.from_stdin && !input.display_path.empty()
@@ -173,9 +220,11 @@ namespace
 			{"check", {"[--json] <file>"}, run_check},
 			{"find-cursor-tick", {"[--stdin --path <path>] [--line N --col M] <file>"}, run_find_cursor_tick},
 			{"tracks", {"[--stdin --path <path>] <file>"}, run_tracks},
-			{"mdslink", {"[options] <input files...>"}, run_mdslink},
-			{"quickrom", {"[--out rom.bin] <input files...>"}, run_quickrom},
-			{"export", {"<file> --vgm|--wav [--out path] [--chip-type ym2612|ym3438]"}, run_export},
+			{"mdslink", {"[options] <input files...>", "--info <input files...>"}, run_mdslink},
+			{"quickrom", {"[--out rom.bin] <input files...>", "--info <input files...>"}, run_quickrom},
+			{"export",
+					{"<file> --vgm|--wav [--out path] [--chip-type ym2612|ym3438]", "<file> --info"},
+					run_export},
 	};
 
 	void print_usage()

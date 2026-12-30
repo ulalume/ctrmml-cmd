@@ -75,8 +75,11 @@ stderr:   ctrmml-cmd check [--json] <file>
 stderr:   ctrmml-cmd find-cursor-tick [--stdin --path <path>] [--line N --col M] <file>
 stderr:   ctrmml-cmd tracks [--stdin --path <path>] <file>
 stderr:   ctrmml-cmd mdslink [options] <input files...>
+stderr:   ctrmml-cmd mdslink --info <input files...>
 stderr:   ctrmml-cmd quickrom [--out rom.bin] <input files...>
+stderr:   ctrmml-cmd quickrom --info <input files...>
 stderr:   ctrmml-cmd export <file> --vgm|--wav [--out path] [--chip-type ym2612|ym3438]
+stderr:   ctrmml-cmd export <file> --info
 exit code 1
 $ ctrmml-cmd find-cursor-tick --line 3
 {"error":"no input file"}
@@ -119,6 +122,16 @@ stderr: syntax_error.mml:2:13: unknown MML command
 stderr: A c d {e/f} z
 stderr:             ^
 exit code 1
+$ ctrmml-cmd mdslink --info song_blob_pcm/song_blob_pcm.mml group_se.mml
+[1/2] song_blob_pcm/song_blob_pcm.mml
+replace seq+000c with 0000 (Envelope)
+replace seq+000e with 0001 (PCM header)
+replace seq+0010 with 0002 (PCM header)
+[2/2] group_se.mml
+replace seq+0008 with 0003 (Envelope)
+put seq 01 (BGM.song_blob_pcm) at 003e
+put seq 02 (SE.group_se) at 006e
+{"size":2744,"driver_size":0,"song_size":140,"pcm_size":2400}
 $ ctrmml-cmd mdslink no_such_file.mds
 [1/1] no_such_file.mds
 stderr: Couldn't open no_such_file.mds
@@ -195,6 +208,16 @@ rom         65536 / 4194304 bytes (1.56%)
   pcm            0 bytes  [0x10000-0x10000]
   ids     BGM none, SE 1..1
 wrote out.bin: cksum 1037335482 65536
+$ ctrmml-cmd quickrom --info song_blob_pcm/song_blob_pcm.mml group_se.mml
+[1/2] song_blob_pcm/song_blob_pcm.mml
+replace seq+000c with 0000 (Envelope)
+replace seq+000e with 0001 (PCM header)
+replace seq+0010 with 0002 (PCM header)
+[2/2] group_se.mml
+replace seq+0008 with 0003 (Envelope)
+put seq 01 (BGM.song_blob_pcm) at 003e
+put seq 02 (SE.group_se) at 006e
+{"size":67936,"driver_size":32768,"song_size":140,"pcm_size":2400}
 $ ctrmml-cmd quickrom --bogus
 stderr: unknown option: --bogus
 exit code 1
@@ -207,8 +230,11 @@ stderr:   ctrmml-cmd check [--json] <file>
 stderr:   ctrmml-cmd find-cursor-tick [--stdin --path <path>] [--line N --col M] <file>
 stderr:   ctrmml-cmd tracks [--stdin --path <path>] <file>
 stderr:   ctrmml-cmd mdslink [options] <input files...>
+stderr:   ctrmml-cmd mdslink --info <input files...>
 stderr:   ctrmml-cmd quickrom [--out rom.bin] <input files...>
+stderr:   ctrmml-cmd quickrom --info <input files...>
 stderr:   ctrmml-cmd export <file> --vgm|--wav [--out path] [--chip-type ym2612|ym3438]
+stderr:   ctrmml-cmd export <file> --info
 exit code 1
 $ ctrmml-cmd export channel_pan_clear.mml --vgm --out out.vgm
 wrote out.vgm
@@ -221,6 +247,15 @@ stderr: :4:9: Panning not supported for PSG channels
 exit code 1
 $ ctrmml-cmd export channel_macro_repro.mml --wav --out out.wav
 stderr: :4:9: Panning not supported for PSG channels
+exit code 1
+$ ctrmml-cmd export song_blob_pcm/song_blob_pcm.mml --info
+{"size":3668,"pcm_size":2407,"intro_samples":152145,"loop_samples":0,"pass_samples":0,"lines_up":true}
+$ ctrmml-cmd export --stdin --path loop.mml --info <<< $'A t120 c4 L c2\nB r1 L c4.'
+{"size":543,"pcm_size":0,"intro_samples":88935,"loop_samples":133035,"pass_samples":33075,"lines_up":true}
+$ ctrmml-cmd export syntax_error.mml --info
+stderr: syntax_error.mml:2:13: unknown MML command
+stderr: A c d {e/f} z
+stderr:             ^
 exit code 1
 $ ctrmml-cmd export channel_pan_clear.mml --chip-type ym1
 stderr: invalid chip type (expected ym2612 or ym3438)
@@ -268,8 +303,11 @@ stderr:   ctrmml-cmd check [--json] <file>
 stderr:   ctrmml-cmd find-cursor-tick [--stdin --path <path>] [--line N --col M] <file>
 stderr:   ctrmml-cmd tracks [--stdin --path <path>] <file>
 stderr:   ctrmml-cmd mdslink [options] <input files...>
+stderr:   ctrmml-cmd mdslink --info <input files...>
 stderr:   ctrmml-cmd quickrom [--out rom.bin] <input files...>
+stderr:   ctrmml-cmd quickrom --info <input files...>
 stderr:   ctrmml-cmd export <file> --vgm|--wav [--out path] [--chip-type ym2612|ym3438]
+stderr:   ctrmml-cmd export <file> --info
 exit code 1
 $ ctrmml-cmd no-such-command x
 stderr: Usage:
@@ -280,6 +318,9 @@ stderr:   ctrmml-cmd check [--json] <file>
 stderr:   ctrmml-cmd find-cursor-tick [--stdin --path <path>] [--line N --col M] <file>
 stderr:   ctrmml-cmd tracks [--stdin --path <path>] <file>
 stderr:   ctrmml-cmd mdslink [options] <input files...>
+stderr:   ctrmml-cmd mdslink --info <input files...>
 stderr:   ctrmml-cmd quickrom [--out rom.bin] <input files...>
+stderr:   ctrmml-cmd quickrom --info <input files...>
 stderr:   ctrmml-cmd export <file> --vgm|--wav [--out path] [--chip-type ym2612|ym3438]
+stderr:   ctrmml-cmd export <file> --info
 exit code 1

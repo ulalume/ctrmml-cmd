@@ -23,8 +23,8 @@ struct RomSummary
 	IdRange se;
 };
 
-//! Links MML and .mds files and writes them into the embedded player ROM.
-//! Throws a std::exception on failure.
+//! Links MML and .mds files and writes them into the embedded player ROM. An
+//! empty path writes nothing. Throws a std::exception on failure.
 RomSummary build_rom(const std::vector<std::string> &inputs, const std::string &out_path);
 
 //! The sizes and addresses of a ROM, for people to read.
