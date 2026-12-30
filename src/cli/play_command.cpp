@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -15,6 +16,7 @@
 
 #include "audio/vgm_audio_renderer.h"
 #include "cli/audio_output.h"
+#include "cli/play_frames.h"
 #include "common/exception_text.h"
 #include "common/json_writer.h"
 #include "song/highlight_tracker.h"
@@ -71,60 +73,30 @@ namespace
 #endif
 	}
 
-	// With --hot-reload, stdin carries versions of the song in frames of
-	// `UPDATE <bytes>\n`, that many bytes of MML and an optional `\n`. `END\n`
-	// or the end of the input ends them.
-	std::optional<std::string> read_update(std::istream &in)
-	{
-		const std::string prefix = "UPDATE ";
-		std::string header;
-		if (!std::getline(in, header))
-			return std::nullopt;
-		if (!header.empty() && header.back() == '\r')
-			header.pop_back();
-		if (header == "END")
-			return std::nullopt;
-		if (header.rfind(prefix, 0) != 0)
-		{
-			std::cerr << "hot-reload: expected `UPDATE <bytes>`, got `" << header << "`\n";
-			return std::nullopt;
-		}
-		uint32_t size = 0;
-		if (!parse_uint(header.substr(prefix.size()), size))
-		{
-			std::cerr << "hot-reload: bad byte count in `" << header << "`\n";
-			return std::nullopt;
-		}
-		std::string text(size, '\0');
-		if (!in.read(text.data(), static_cast<std::streamsize>(size)))
-		{
-			std::cerr << "hot-reload: stdin closed mid-frame (expected " << size
-								<< " bytes, got " << in.gcount() << ")\n";
-			return std::nullopt;
-		}
-		if (in.peek() == '\n')
-			in.get();
-		return text;
-	}
+	std::mutex g_changes_mutex;
+	PlayChanges g_changes;
 
-	std::mutex g_update_mutex;
-	std::optional<std::string> g_update;
-
-	void start_update_reader()
+	void start_frame_reader()
 	{
 		std::thread([] {
-			while (auto update = read_update(std::cin))
+			while (auto frame = read_play_frame(std::cin))
 			{
-				std::lock_guard<std::mutex> lock(g_update_mutex);
-				g_update = std::move(update);
+				std::lock_guard<std::mutex> lock(g_changes_mutex);
+				g_changes.add(std::move(*frame));
 			}
 		}).detach();
 	}
 
-	std::optional<std::string> take_update()
+	PlayChanges take_changes()
 	{
-		std::lock_guard<std::mutex> lock(g_update_mutex);
-		return std::exchange(g_update, std::nullopt);
+		std::lock_guard<std::mutex> lock(g_changes_mutex);
+		return std::exchange(g_changes, {});
+	}
+
+	void set_mute_masks(VgmAudioRenderer &renderer, const std::map<int, uint32_t> &masks)
+	{
+		for (const auto &[chip_id, mask] : masks)
+			renderer.set_mute_mask(chip_id, mask);
 	}
 
 	// An error leaves the previous version playing.
@@ -186,12 +158,17 @@ int run_play(const CliArgs &args)
 		throw std::runtime_error("ctrmml-cmd play: --hot-reload requires --stdin");
 
 	CompiledSong song;
+	PlayChanges initial;
 	if (hot_reload)
 	{
-		const auto text = read_update(std::cin);
-		if (!text)
-			throw std::runtime_error("ctrmml-cmd play: hot-reload expected initial UPDATE frame");
-		song = compile_mml(input.stdin_source(*text));
+		while (!initial.text)
+		{
+			auto frame = read_play_frame(std::cin);
+			if (!frame)
+				throw std::runtime_error("ctrmml-cmd play: hot-reload expected initial UPDATE frame");
+			initial.add(std::move(*frame));
+		}
+		song = compile_mml(input.stdin_source(*initial.text));
 	}
 	else
 	{
@@ -200,19 +177,26 @@ int run_play(const CliArgs &args)
 
 	VgmAudioRenderer renderer(song.song, kSampleRate, start_tick(song, start));
 	renderer.set_ym2612_chip_type(chip_type);
+	set_mute_masks(renderer, initial.mute_masks);
 
 	stop_on_signals();
 	{
 		AudioOutput output(renderer, kSampleRate);
 		write_pid();
 		if (hot_reload)
-			start_update_reader();
+			start_frame_reader();
 
 		std::optional<uint32_t> last_ticks;
 		while (!g_stop_requested.load())
 		{
-			if (const auto text = take_update())
-				hot_reload_song(input.stdin_source(*text), song, renderer, output);
+			const PlayChanges changes = take_changes();
+			if (!changes.mute_masks.empty())
+			{
+				const auto lock = output.lock_renderer();
+				set_mute_masks(renderer, changes.mute_masks);
+			}
+			if (changes.text)
+				hot_reload_song(input.stdin_source(*changes.text), song, renderer, output);
 
 			uint32_t ticks = 0;
 			{

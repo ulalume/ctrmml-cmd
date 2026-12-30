@@ -238,6 +238,18 @@ $ ctrmml-cmd play --stdin --hot-reload < syntax_error.mml
 stderr: hot-reload: expected `UPDATE <bytes>`, got `#platform megadrive`
 stderr: ctrmml-cmd play: hot-reload expected initial UPDATE frame
 exit code 1
+$ ctrmml-cmd play --stdin --hot-reload <<< "MUTE 2"
+stderr: hot-reload: bad chip id or mask in `MUTE 2`
+stderr: ctrmml-cmd play: hot-reload expected initial UPDATE frame
+exit code 1
+$ ctrmml-cmd play --stdin --hot-reload <<< $'MUTE 2 63\nMUTE 0 15'
+stderr: ctrmml-cmd play: hot-reload expected initial UPDATE frame
+exit code 1
+$ ctrmml-cmd play --stdin --hot-reload <<< $'MUTE 2 63\nUPDATE 3\nA z'
+stderr: <stdin>:1:3: unknown MML command
+stderr: A z
+stderr:   ^
+exit code 1
 $ ctrmml-cmd check no_such_file.mml
 stderr: failed to open file
 exit code 1

@@ -158,7 +158,8 @@ else()
     src/cli/audio_output.cpp
     src/cli/cli_options.cpp
     src/cli/main.cpp
-    src/cli/play_command.cpp)
+    src/cli/play_command.cpp
+    src/cli/play_frames.cpp)
   target_include_directories(ctrmml-cmd PRIVATE ${miniaudio_SOURCE_DIR})
   target_link_libraries(ctrmml-cmd PRIVATE ctrmml-cmd-lib)
   if(WIN32)
@@ -186,6 +187,14 @@ else()
     add_executable(audio-render-test tests/audio_render_test.cpp)
     target_link_libraries(audio-render-test PRIVATE ctrmml-cmd-lib)
     add_test(NAME audio_render COMMAND audio-render-test)
+
+    add_executable(play-frames-test
+      tests/play_frames_test.cpp
+      src/cli/cli_options.cpp
+      src/cli/play_frames.cpp)
+    target_link_libraries(play-frames-test PRIVATE ctrmml-cmd-lib)
+    add_test(NAME play_frames COMMAND play-frames-test
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/song_blob_fm_psg.mml")
 
     add_executable(playback-song-test tests/playback_song_test.cpp)
     target_link_libraries(playback-song-test PRIVATE ctrmml-cmd-lib)

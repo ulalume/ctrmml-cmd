@@ -8,7 +8,7 @@ CLI for ctrmml playback, export, and highlight streaming.
   - Options:
     - `--start line:col` (play from cursor; uses nearest event at/after this position)
     - `--follow` (emit highlight updates while playing)
-    - `--hot-reload` (with `--stdin`: read versions of the song as `UPDATE <bytes>\n<mml>\n` frames and swap them in while playing)
+    - `--hot-reload` (with `--stdin`: read [frames](#hot-reload-frames) with versions of the song and swap them in while playing)
     - `--chip-type ym2612|ym3438` (ladder DAC by default, or clean YM3438 output)
 - `stop`
 - `export <path>` or `export --stdin --path <path>`
@@ -54,6 +54,18 @@ emits one final JSON line:
 ```json
 {"type":"playback_error","message":"Panning not supported for PSG channels"}
 ```
+
+## Hot reload frames
+
+With `--hot-reload`, stdin carries frames:
+
+- `UPDATE <bytes>\n<mml>\n`: a version of the song. Playback starts with the first one.
+- `MUTE <chip id> <mask>\n`: silences the channels whose bits are set in `mask`, in place of the last mask of that chip. It holds until the process ends and may come before the first `UPDATE`. Both numbers are decimal.
+  - Chip 0 is the PSG: bits 0 to 2 are the tone channels, bit 3 is the noise channel.
+  - Chip 2 is the YM2612: bits 0 to 5 are the FM channels, with the DAC in bit 5.
+- `END\n`: no more frames follow. The song plays on.
+
+A malformed frame is reported on stderr, and no frame after it is read.
 
 ## Check JSON output
 

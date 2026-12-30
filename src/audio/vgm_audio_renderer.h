@@ -26,7 +26,9 @@ public:
 	uint32_t ticks() const { return driver->get_player_ticks(); }
 	int loop_count() const { return driver->get_loop_count(); }
 
-	//! `chip_id` is that of VGM: 0 for the PSG and 2 for the YM2612.
+	//! Silences the channels whose bits are set, also after relink_song().
+	//! `chip_id` is that of VGM: 0 for the PSG and 2 for the YM2612; others
+	//! are ignored.
 	void set_mute_mask(int chip_id, uint32_t mask);
 	void set_ym2612_chip_type(Ym2612ChipType chip_type);
 	//! Finish playback once PCM output ends: the DAC stream reaches the end
