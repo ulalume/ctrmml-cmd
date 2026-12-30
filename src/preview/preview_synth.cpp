@@ -17,8 +17,9 @@ namespace
 	constexpr uint8_t kMaxAttenuation = 127;
 	constexpr uint8_t kPsgSilence = 15;
 
-	// Of the notes c to b in the lowest octave.
-	constexpr uint16_t kFmFrequencies[12] = {644, 681, 722, 765, 810, 858, 910, 964, 1021, 1081, 1146, 1214};
+	// Of the notes c to b in the lowest octave, in equal temperament with the a
+	// above middle c at 440 Hz, rounded.
+	constexpr uint16_t kFmFrequencies[12] = {644, 682, 723, 766, 811, 859, 910, 965, 1022, 1083, 1147, 1215};
 	constexpr uint16_t kPsgPeriods[12] = {1710, 1614, 1524, 1438, 1357, 1281, 1209, 1141, 1077, 1017, 960, 906};
 
 	// The operators that are heard, by algorithm. Bits and registers have the
