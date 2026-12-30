@@ -53,11 +53,28 @@ add_library(libvgm-resampler STATIC src/resampler/Resampler.c)
 
 # The emulated chips and the preview synth.
 add_library(ctrmml-preview-synth STATIC
+  src/preview/averaging_resampler.cpp
   src/preview/preview_playback.cpp
   src/preview/preview_synth.cpp
   src/preview/sn76496_chip.cpp
   src/preview/ym2612_chip.cpp)
 target_link_libraries(ctrmml-preview-synth PRIVATE sn76496 ymfm-core)
+
+# The preview module links to these libraries alone. They have permissive
+# licenses, unlike ctrmml and src/resampler.
+set(CTRMML_PREVIEW_MODULE_SOURCES src/preview/ctrmml_preview.cpp src/preview/player_exports.cpp)
+set(CTRMML_PREVIEW_LIBRARIES ctrmml-preview-synth sn76496 ymfm-core)
+set(CTRMML_PREVIEW_ALL_SOURCES ${CTRMML_PREVIEW_MODULE_SOURCES})
+foreach(library IN LISTS CTRMML_PREVIEW_LIBRARIES)
+  get_target_property(links ${library} LINK_LIBRARIES)
+  foreach(link IN LISTS links)
+    if(link AND NOT link IN_LIST CTRMML_PREVIEW_LIBRARIES)
+      message(FATAL_ERROR "${library} links to ${link}, which the preview module must not contain.")
+    endif()
+  endforeach()
+  get_target_property(sources ${library} SOURCES)
+  list(APPEND CTRMML_PREVIEW_ALL_SOURCES ${sources})
+endforeach()
 
 # Song playback, without the compiler, checks and exports.
 add_library(ctrmml-cmd-playback STATIC
@@ -112,6 +129,15 @@ function(add_output_test name expected)
   endif()
 endfunction()
 
+if(BUILD_TESTING AND CTRMML_BASH AND NOT WIN32)
+  add_test(NAME preview_licenses
+    COMMAND ${CTRMML_BASH} tests/allowed_includes.sh ${CMAKE_CXX_COMPILER}
+      "$<TARGET_PROPERTY:ctrmml-preview-synth,INCLUDE_DIRECTORIES>"
+      "src/preview;src/sn76496;${ymfm_SOURCE_DIR}/src"
+      ${CTRMML_PREVIEW_ALL_SOURCES}
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+endif()
+
 if(CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
   add_executable(ctrmml-cmd-wasm src/wasm/ctrmml_cmd_wasm_api.cpp)
   target_link_libraries(ctrmml-cmd-wasm PRIVATE ctrmml-cmd-lib)
@@ -130,23 +156,37 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
     "SHELL:-sASSERTIONS=$<BOOL:${CTRMML_WASM_ASSERTIONS}>"
     "SHELL:-sSTRICT=1")
 
-  add_executable(ctrmml-player src/preview/player_exports.cpp src/wasm/ctrmml_player.cpp)
+  # A module of the exports in player_exports.cpp, without Emscripten's
+  # JavaScript and with a fixed memory.
+  function(add_player_module target output memory)
+    add_executable(${target} ${ARGN})
+    set_target_properties(${target} PROPERTIES
+      OUTPUT_NAME ${output}
+      SUFFIX ".wasm")
+    target_link_options(${target} PRIVATE
+      "SHELL:-sSTANDALONE_WASM=1"
+      --no-entry
+      "SHELL:-sALLOW_MEMORY_GROWTH=0"
+      "SHELL:-sSTACK_SIZE=262144"
+      "SHELL:-sINITIAL_MEMORY=${memory}")
+  endfunction()
+
+  add_player_module(ctrmml-player ctrmml_player 33554432
+    src/preview/player_exports.cpp src/wasm/ctrmml_player.cpp)
   target_link_libraries(ctrmml-player PRIVATE ctrmml-cmd-playback)
-  set_target_properties(ctrmml-player PROPERTIES
-    OUTPUT_NAME "ctrmml_player"
-    SUFFIX ".wasm")
-  target_link_options(ctrmml-player PRIVATE
-    "SHELL:-sSTANDALONE_WASM=1"
-    --no-entry
-    "SHELL:-sALLOW_MEMORY_GROWTH=0"
-    "SHELL:-sSTACK_SIZE=262144"
-    "SHELL:-sINITIAL_MEMORY=33554432")
+
+  add_player_module(ctrmml-preview ctrmml_preview 2097152 ${CTRMML_PREVIEW_MODULE_SOURCES})
+  target_link_libraries(ctrmml-preview PRIVATE ctrmml-preview-synth)
 
   find_program(CTRMML_NODE node)
   if(CTRMML_NODE)
     add_output_test(player tests/player/exports.expected ${CTRMML_NODE}
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/player/player_script.mjs" "${CMAKE_CURRENT_BINARY_DIR}"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/player/exports.script")
+    if(BUILD_TESTING)
+      add_test(NAME preview_module COMMAND ${CTRMML_NODE}
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/player/preview_module_test.mjs" "${CMAKE_CURRENT_BINARY_DIR}")
+    endif()
   endif()
 else()
   # The header alone: a clone of the repository is over 300 MB.

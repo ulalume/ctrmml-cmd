@@ -144,9 +144,11 @@ ctest --test-dir build-wasm
 
 `UPDATE=1 ctest ...` writes the expected output of the `cli` and `player` tests.
 
-The wasm build makes `ctrmml_cmd.js`/`ctrmml_cmd.wasm` and `ctrmml_player.wasm`:
-the song player and preview synth alone, for an AudioWorklet, playing songs
-from `ctrmml_cmd_wasm_pack_song()`.
+The wasm build makes `ctrmml_cmd.js`/`ctrmml_cmd.wasm` and two modules without
+JavaScript, for an AudioWorklet:
+
+- `ctrmml_player.wasm` (target `ctrmml-player`): the song player and preview synth, playing songs from `ctrmml_cmd_wasm_pack_song()`.
+- `ctrmml_preview.wasm` (target `ctrmml-preview`): the preview synth, without GPL code. It has the exports of `ctrmml_player.wasm`, but refuses songs: `player_load()` and `player_relink()` return 1.
 
 ## External
 

@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "audio/libvgm_resampler.h"
+#include "preview/averaging_resampler.h"
 #include "preview/dc_blocker.h"
 #include "preview/lowpass_filter.h"
 #include "preview/preview_synth.h"
@@ -253,6 +254,84 @@ namespace
 		return check(preview_span(preview, kSampleRate / 10) > 1000, "short preview notes should not cut a held one");
 	}
 
+	// The level of a note without its DC.
+	double preview_rms(ResamplerFactory make_resampler, uint32_t rate, PreviewSynth::Mode mode, uint8_t note)
+	{
+		const std::vector<uint8_t> fm = organ_instrument();
+		const std::vector<uint8_t> psg = {0x10, 0x01};
+		PreviewSynth preview(rate, Ym2612ChipType::Ym2612, make_resampler);
+		preview.load_fm(fm.data(), static_cast<int>(fm.size()));
+		preview.load_psg(psg.data(), static_cast<int>(psg.size()));
+		preview.set_mode(mode);
+		preview.note_on(note, 100);
+		preview_span(preview, rate / 10);
+		std::vector<StereoSample> out(rate / 2, StereoSample{});
+		preview.render(out.data(), static_cast<int>(out.size()));
+		double sum = 0;
+		double squares = 0;
+		for (const StereoSample &sample : out)
+		{
+			sum += sample.left;
+			squares += static_cast<double>(sample.left) * sample.left;
+		}
+		const double mean = sum / out.size();
+		return std::sqrt(squares / out.size() - mean * mean);
+	}
+
+	bool test_resamplers()
+	{
+		bool ok = true;
+		for (const uint32_t rate : {44100u, 48000u})
+		{
+			for (const auto mode : {PreviewSynth::Mode::Fm, PreviewSynth::Mode::PsgTone, PreviewSynth::Mode::WhiteNoise})
+			{
+				for (const uint8_t note : {36, 60, 84})
+				{
+					const double averaging = preview_rms(make_resampler<AveragingResampler>, rate, mode, note);
+					const double libvgm = preview_rms(make_resampler<LibvgmResampler>, rate, mode, note);
+					ok &= check(libvgm > 1000 && std::abs(averaging / libvgm - 1) < 0.03,
+							"a preview note should be as loud with either resampler");
+				}
+			}
+		}
+		return ok;
+	}
+
+	class ConstantChip : public SoundChip
+	{
+	public:
+		ConstantChip() : SoundChip(1000000, 1) {}
+		void write(uint8_t, uint8_t, uint8_t) override {}
+		void set_mute_mask(uint32_t) override {}
+		void generate(int32_t *left, int32_t *right, uint32_t count) override
+		{
+			for (uint32_t i = 0; i < count; i++)
+				left[i] = right[i] = 1000000;
+			generated += count;
+		}
+		uint32_t generated = 0;
+	};
+
+	bool test_averaging_resampler()
+	{
+		bool ok = true;
+		for (const uint32_t rate : {44100u, 48000u, 1000000u, 3000000u})
+		{
+			ConstantChip chip;
+			AveragingResampler resampler(chip, rate);
+			StereoSample sample{};
+			for (uint32_t i = 0; i < rate; i++)
+			{
+				sample = {1, 2};
+				resampler.add_sample(sample);
+			}
+			ok &= check(chip.generated == chip.sample_rate(), "a second of output should take a second of the chip");
+			ok &= check(std::abs(sample.left - 1000001) < 100 && sample.right - sample.left == 1,
+					"the resampler should add a constant signal at its level");
+		}
+		return ok;
+	}
+
 	bool test_preview_psg_envelope_rate()
 	{
 		// Full volume for 30 frames, half a second.
@@ -279,6 +358,8 @@ int main()
 	ok &= test_dc_blocker();
 	ok &= test_lowpass_response();
 	ok &= test_device_lowpass();
+	ok &= test_averaging_resampler();
+	ok &= test_resamplers();
 	ok &= test_preview_psg_envelope_end();
 	ok &= test_preview_psg_envelope_rate();
 	ok &= test_preview_held_note(PreviewSynth::Mode::Fm);

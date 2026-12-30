@@ -18,4 +18,4 @@ Additional note: `src/sn76496/sn76496.c` is a modified version, with an interfac
 
 Additional note: Parts of the cursor-to-song-position behavior in `highlight_tracker.cpp` were adapted with reference to `mmlgui`'s `song_manager.cpp`.
 
-Additional note: `src/preview/` is released under the [MIT License](../src/preview/LICENSE).
+Additional note: `src/preview/` is released under the [MIT License](../src/preview/LICENSE). `ctrmml_preview.wasm` is made of these files, ymfm and `sn76496.c` alone, so it contains no GPL code.
