@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <exception>
 #include <filesystem>
+#include <functional>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -15,6 +16,7 @@
 #include "export/song_export.h"
 #include "song/highlight_tracker.h"
 #include "song/mml_compile.h"
+#include "song/track_data.h"
 
 namespace
 {
@@ -54,30 +56,41 @@ namespace
 		}};
 	}
 
+	// Prints what `write` makes of the compiled song, or an object with the
+	// error.
+	int print_song_json(const CliInput &input, const std::function<std::string(const CompiledSong &)> &write)
+	{
+		try
+		{
+			if (!input.from_stdin && input.file.empty())
+				throw std::runtime_error("no input file");
+			std::cout << write(compile_mml(input.read())) << std::endl;
+			return 0;
+		}
+		catch (std::exception &e)
+		{
+			std::cout << JsonWriter().begin_object().field("error", e.what()).end_object().str() << std::endl;
+			return 1;
+		}
+	}
+
 	// The line and the column are 0-based, as in ctrmml_cmd_wasm_find_cursor_tick().
 	int run_find_cursor_tick(const CliArgs &args)
 	{
 		uint32_t line = 0;
 		uint32_t col = 0;
 		const CliInput input = parse_input(args, {uint_option("--line", line), uint_option("--col", col)});
-		JsonWriter json;
-		int exit_code = 0;
-		try
-		{
-			if (!input.from_stdin && input.file.empty())
-				throw std::runtime_error("no input file");
-			const CompiledSong compiled = compile_mml(input.read());
-			json.begin_object()
+		return print_song_json(input, [&](const CompiledSong &compiled) {
+			return JsonWriter().begin_object()
 					.field("cursor_tick", find_cursor_tick(*compiled.song, compiled.lines, line, col))
-					.field("ppqn", compiled.song->get_ppqn());
-		}
-		catch (std::exception &e)
-		{
-			json.begin_object().field("error", e.what());
-			exit_code = 1;
-		}
-		std::cout << json.end_object().str() << std::endl;
-		return exit_code;
+					.field("ppqn", compiled.song->get_ppqn())
+					.end_object().str();
+		});
+	}
+
+	int run_tracks(const CliArgs &args)
+	{
+		return print_song_json(parse_input(args, {}), track_data_json);
 	}
 
 	int run_mdslink(const CliArgs &args)
@@ -159,6 +172,7 @@ namespace
 			{"stop", {""}, run_stop},
 			{"check", {"[--json] <file>"}, run_check},
 			{"find-cursor-tick", {"[--stdin --path <path>] [--line N --col M] <file>"}, run_find_cursor_tick},
+			{"tracks", {"[--stdin --path <path>] <file>"}, run_tracks},
 			{"mdslink", {"[options] <input files...>"}, run_mdslink},
 			{"quickrom", {"[--out rom.bin] <input files...>"}, run_quickrom},
 			{"export", {"<file> --vgm|--wav [--out path] [--chip-type ym2612|ym3438]"}, run_export},

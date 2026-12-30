@@ -91,6 +91,7 @@ add_library(ctrmml-cmd-lib STATIC
   src/song/cursor_instrument.cpp
   src/song/highlight_tracker.cpp
   src/song/mml_compile.cpp
+  src/song/track_data.cpp
   "${CTRMML_TEMPLATE_SRC}")
 target_link_libraries(ctrmml-cmd-lib PUBLIC ctrmml-cmd-playback)
 

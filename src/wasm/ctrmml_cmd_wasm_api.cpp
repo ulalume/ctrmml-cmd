@@ -18,6 +18,7 @@
 #include "song/cursor_instrument.h"
 #include "song/highlight_tracker.h"
 #include "song/mml_compile.h"
+#include "song/track_data.h"
 #include "song_blob.h"
 
 namespace
@@ -240,22 +241,7 @@ extern "C" const char *ctrmml_cmd_wasm_get_last_error()
 extern "C" const int32_t *ctrmml_cmd_wasm_get_track_data()
 {
 	static std::vector<int32_t> data;
-	data.clear();
-	const auto append = [](auto... values) { (data.push_back(static_cast<int32_t>(values)), ...); };
-
-	append(g_compiled.song ? g_compiled.song->get_ppqn() : 0, g_compiled.tracks.size());
-	for (const auto &[track_id, info] : g_compiled.tracks)
-	{
-		append(track_id, info.length, info.loop_start, info.loop_length, info.events.size());
-		for (const auto &[tick, event] : info.events)
-		{
-			append(tick, event.note, event.on_time, event.volume, event.transpose, event.instrument);
-			if (event.position)
-				append(event.position->get_line(), event.position->get_column());
-			else
-				append(-1, -1);
-		}
-	}
+	data = track_data(g_compiled);
 	return data.data();
 }
 

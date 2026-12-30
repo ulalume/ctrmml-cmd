@@ -27,6 +27,8 @@ CLI for ctrmml playback, export, and highlight streaming.
 - `check <path>` or `check --stdin --path <path>`
   - Options:
     - `--json` (emit a JSON report with `errors` and `warnings`; can appear before or after the path)
+- `tracks <path>` or `tracks --stdin --path <path>`
+  - Prints the events of the tracks as JSON.
 
 ## Highlight output (when `--follow`)
 
@@ -82,6 +84,30 @@ emits one final JSON line:
   ]
 }
 ```
+
+## Tracks JSON output
+
+`ctrmml-cmd tracks <path>` prints a single JSON object to stdout:
+
+```json
+{
+  "ppqn": 24,
+  "tracks": [
+    {
+      "id": 0,
+      "length": 96,
+      "loop_start": 24,
+      "loop_length": 72,
+      "events": [[0, 36, 24, 12, 0, 1, 3, 15]]
+    }
+  ]
+}
+```
+
+- An event is `[tick, note, on_time, volume, transpose, instrument, line, col]`, with times in ticks and an `on_time` of 0 for a rest.
+- `line` and `col` are 0-based, `col` in bytes; both are -1 without a position.
+- `loop_start` is -1 for a track without a loop.
+- For a song that does not compile it prints `{"error":"..."}` and exits with 1.
 
 ## STDIN mode
 
