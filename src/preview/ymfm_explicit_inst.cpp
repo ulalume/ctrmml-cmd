@@ -1,4 +1,4 @@
-// YmfmYm2612Device calls fm_engine_base::output(), a template that optimized
+// Ym2612Chip calls fm_engine_base::output(), a template that optimized
 // GCC and MSVC builds of ymfm_opn.cpp inline without emitting a symbol to link.
 
 #include <ymfm_opn.h>

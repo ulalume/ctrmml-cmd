@@ -14,7 +14,7 @@ VgmAudioRenderer::VgmAudioRenderer(std::shared_ptr<Song> new_song, uint32_t samp
 		driver->skip_ticks(start_tick);
 }
 
-void VgmAudioRenderer::get_sample(WAVE_32BS *output, int count)
+void VgmAudioRenderer::get_sample(StereoSample *output, int count)
 {
 	try
 	{
@@ -24,8 +24,8 @@ void VgmAudioRenderer::get_sample(WAVE_32BS *output, int count)
 			for (int steps = 0; delta_time > 0 && steps < 100; steps++)
 				delta_time -= driver->play_step();
 			step_dac_stream();
-			sn76496->get_sample(&output[i], 1);
-			ym2612->get_sample(&output[i], 1);
+			sn76496_output->add_sample(output[i]);
+			ym2612_output->add_sample(output[i]);
 			if (!driver->is_playing())
 				finished = true;
 		}
@@ -120,9 +120,15 @@ void VgmAudioRenderer::step_dac_stream()
 void VgmAudioRenderer::poke32(uint32_t offset, uint32_t data)
 {
 	if (offset == 0x0c)
-		sn76496.emplace(data, sample_rate);
+	{
+		sn76496.emplace(data);
+		sn76496_output.emplace(*sn76496, sample_rate);
+	}
 	else if (offset == 0x2c)
-		ym2612.emplace(data, sample_rate);
+	{
+		ym2612.emplace(data);
+		ym2612_output.emplace(*ym2612, sample_rate);
+	}
 }
 
 void VgmAudioRenderer::poke16(uint32_t, uint16_t)

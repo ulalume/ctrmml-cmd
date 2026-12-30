@@ -74,10 +74,10 @@ namespace
 
 	void render(VgmAudioRenderer &renderer, Samples &out)
 	{
-		std::vector<WAVE_32BS> samples(kFrames, WAVE_32BS{0, 0});
+		std::vector<StereoSample> samples(kFrames, StereoSample{});
 		renderer.get_sample(samples.data(), kFrames);
-		for (const WAVE_32BS &sample : samples)
-			out.insert(out.end(), {sample.L, sample.R});
+		for (const StereoSample &sample : samples)
+			out.insert(out.end(), {sample.left, sample.right});
 	}
 
 	//! `text` from the start, and then relinked to another version of itself.

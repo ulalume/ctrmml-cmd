@@ -3,11 +3,11 @@
 #include <algorithm>
 #include <stdexcept>
 
-#include "audio/dc_blocker.h"
 #include "audio/vgm_audio_renderer.h"
 #include "common/binary_file.h"
 #include "driver.h"
 #include "player.h"
+#include "preview/dc_blocker.h"
 
 namespace
 {
@@ -101,20 +101,20 @@ std::vector<uint8_t> render_wav(const std::shared_ptr<Song> &song, Ym2612ChipTyp
 	std::vector<uint8_t> wav(kHeaderSize);
 	// The most there can be: growing would copy the samples, and pages that are never written take no memory.
 	wav.reserve(kHeaderSize + (kMaxFrames + kBufferFrames + kFadeFrames) * kFrameSize);
-	std::vector<WAVE_32BS> samples(kBufferFrames);
+	std::vector<StereoSample> samples(kBufferFrames);
 	uint32_t frames = 0;
 	uint32_t faded_frames = 0;
 	bool fading = false;
 	while (!renderer.is_finished() && (fading ? faded_frames < kFadeFrames : frames < kMaxFrames))
 	{
 		const uint32_t count = fading ? std::min(kBufferFrames, kFadeFrames - faded_frames) : kBufferFrames;
-		std::fill(samples.begin(), samples.end(), WAVE_32BS{});
+		std::fill(samples.begin(), samples.end(), StereoSample{});
 		renderer.get_sample(samples.data(), static_cast<int>(count));
 		for (uint32_t i = 0; i < count; ++i)
 		{
 			const float gain = fading ? 1.0f - static_cast<float>(faded_frames + i) / static_cast<float>(kFadeFrames) : 1.0f;
 			float left, right;
-			dc_blocker.to_output(samples[i].L, samples[i].R, left, right, gain);
+			dc_blocker.to_output(samples[i].left, samples[i].right, left, right, gain);
 			append_le(wav, static_cast<uint32_t>(static_cast<int16_t>(left * 32767.0f)), 2);
 			append_le(wav, static_cast<uint32_t>(static_cast<int16_t>(right * 32767.0f)), 2);
 		}

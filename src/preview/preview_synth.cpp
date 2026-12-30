@@ -1,4 +1,4 @@
-#include "audio/preview_synth.h"
+#include "preview_synth.h"
 
 #include <algorithm>
 #include <cmath>
@@ -59,8 +59,9 @@ namespace
 	};
 }
 
-PreviewSynth::PreviewSynth(uint32_t rate, Ym2612ChipType chip_type)
-		: sample_rate(rate), ym2612(kYm2612Clock, rate, chip_type), sn76496(kSn76496Clock, rate),
+PreviewSynth::PreviewSynth(uint32_t rate, Ym2612ChipType chip_type, ResamplerFactory make_resampler)
+		: sample_rate(rate), ym2612(kYm2612Clock, chip_type), sn76496(kSn76496Clock),
+		  ym2612_output(make_resampler(ym2612, rate)), sn76496_output(make_resampler(sn76496, rate)),
 		  silent_frames(rate / 2)
 {
 	for (int ch = 0; ch < kPsgVoices; ch++)
@@ -342,7 +343,7 @@ bool PreviewSynth::is_active() const
 	return held_notes.any() || silent_frames < sample_rate / 2;
 }
 
-void PreviewSynth::render(WAVE_32BS *output, int frames)
+void PreviewSynth::render(StereoSample *output, int frames)
 {
 	Span left, right;
 	for (int i = 0; i < frames; i++)
@@ -359,13 +360,13 @@ void PreviewSynth::render(WAVE_32BS *output, int frames)
 				step_envelope(ch);
 		}
 
-		WAVE_32BS sample{};
-		ym2612.get_sample(&sample, 1);
-		sn76496.get_sample(&sample, 1);
-		output[i].L += sample.L;
-		output[i].R += sample.R;
-		left.add(sample.L);
-		right.add(sample.R);
+		StereoSample sample{};
+		ym2612_output->add_sample(sample);
+		sn76496_output->add_sample(sample);
+		output[i].left += sample.left;
+		output[i].right += sample.right;
+		left.add(sample.left);
+		right.add(sample.right);
 	}
 
 	if (held_notes.any() || !left.is_silent() || !right.is_silent())

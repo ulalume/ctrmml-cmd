@@ -42,28 +42,33 @@ add_library(ymfm-core STATIC
   ${ymfm_SOURCE_DIR}/src/ymfm_opn.cpp
   ${ymfm_SOURCE_DIR}/src/ymfm_adpcm.cpp
   ${ymfm_SOURCE_DIR}/src/ymfm_ssg.cpp
-  src/audio/ymfm_explicit_inst.cpp)
+  src/preview/ymfm_explicit_inst.cpp)
 target_include_directories(ymfm-core PUBLIC ${ymfm_SOURCE_DIR}/src)
 
-# The C sources have a library of their own: MSBuild would pass the C++
+# The C sources have libraries of their own: MSBuild would pass the C++
 # standard of the project to them.
-add_library(ctrmml-cmd-csources STATIC
-  src/sn76496/sn76496.c
-  src/resampler/Resampler.c
-  src/resampler/logging.c)
-target_include_directories(ctrmml-cmd-csources PUBLIC src)
+add_library(sn76496 STATIC src/sn76496/sn76496.c)
+target_include_directories(sn76496 PUBLIC src/sn76496)
+add_library(libvgm-resampler STATIC src/resampler/Resampler.c)
 
-# Song playback and the preview synth, without the compiler, checks and exports.
+# The emulated chips and the preview synth.
+add_library(ctrmml-preview-synth STATIC
+  src/preview/preview_playback.cpp
+  src/preview/preview_synth.cpp
+  src/preview/sn76496_chip.cpp
+  src/preview/ym2612_chip.cpp)
+target_link_libraries(ctrmml-preview-synth PRIVATE sn76496 ymfm-core)
+
+# Song playback, without the compiler, checks and exports.
 add_library(ctrmml-cmd-playback STATIC
-  src/audio/mame_sn76496_device.cpp
+  src/audio/libvgm_resampler.cpp
   src/audio/playback.cpp
-  src/audio/preview_synth.cpp
-  src/audio/sound_device.cpp
-  src/audio/vgm_audio_renderer.cpp
-  src/audio/ymfm_ym2612_device.cpp)
-target_link_libraries(ctrmml-cmd-playback PUBLIC ctrmml ymfm-core ctrmml-cmd-csources)
+  src/audio/vgm_audio_renderer.cpp)
+target_include_directories(ctrmml-cmd-playback PUBLIC src)
+target_link_libraries(ctrmml-cmd-playback PUBLIC ctrmml ctrmml-preview-synth libvgm-resampler)
 if(NOT MSVC)
   # No fused multiply-adds: a native build renders the bits of the wasm player.
+  target_compile_options(ctrmml-preview-synth PRIVATE -ffp-contract=off)
   target_compile_options(ctrmml-cmd-playback PRIVATE -ffp-contract=off)
 endif()
 
@@ -125,7 +130,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
     "SHELL:-sASSERTIONS=$<BOOL:${CTRMML_WASM_ASSERTIONS}>"
     "SHELL:-sSTRICT=1")
 
-  add_executable(ctrmml-player src/wasm/ctrmml_player.cpp)
+  add_executable(ctrmml-player src/preview/player_exports.cpp src/wasm/ctrmml_player.cpp)
   target_link_libraries(ctrmml-player PRIVATE ctrmml-cmd-playback)
   set_target_properties(ctrmml-player PROPERTIES
     OUTPUT_NAME "ctrmml_player"
@@ -170,7 +175,7 @@ else()
     add_output_test(cli tests/cli.expected
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli.sh" $<TARGET_FILE:ctrmml-cmd>)
 
-    add_executable(player-script tests/player/player_script.cpp)
+    add_executable(player-script tests/player/player_script.cpp src/wasm/ctrmml_player.cpp)
     target_link_libraries(player-script PRIVATE ctrmml-cmd-lib)
     add_output_test(player tests/player/exports.expected
       $<TARGET_FILE:player-script> "${CMAKE_CURRENT_SOURCE_DIR}/tests/player/exports.script")

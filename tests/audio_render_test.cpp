@@ -4,11 +4,12 @@
 #include <iostream>
 #include <vector>
 
-#include "audio/dc_blocker.h"
-#include "audio/lowpass_filter.h"
-#include "audio/mame_sn76496_device.h"
-#include "audio/preview_synth.h"
-#include "audio/ymfm_ym2612_device.h"
+#include "audio/libvgm_resampler.h"
+#include "preview/dc_blocker.h"
+#include "preview/lowpass_filter.h"
+#include "preview/preview_synth.h"
+#include "preview/sn76496_chip.h"
+#include "preview/ym2612_chip.h"
 
 namespace
 {
@@ -24,7 +25,7 @@ namespace
 		return condition;
 	}
 
-	void configure_loud_note(YmfmYm2612Device &device, int channels)
+	void configure_loud_note(Ym2612Chip &device, int channels)
 	{
 		for (int channel = 0; channel < channels; ++channel)
 		{
@@ -51,12 +52,11 @@ namespace
 		}
 	}
 
-	std::vector<int32_t> render_left(YmfmYm2612Device &device, uint32_t frames)
+	std::vector<int32_t> render_left(Ym2612Chip &device, uint32_t frames)
 	{
 		std::vector<int32_t> left(frames);
 		std::vector<int32_t> right(frames);
-		DEV_SMPL *outputs[] = {left.data(), right.data()};
-		device.render(outputs, frames);
+		device.generate(left.data(), right.data(), frames);
 		return left;
 	}
 
@@ -70,11 +70,11 @@ namespace
 
 	bool test_gain_staging()
 	{
-		YmfmYm2612Device six_channels(kYm2612Clock, kSampleRate);
+		Ym2612Chip six_channels(kYm2612Clock);
 		configure_loud_note(six_channels, 6);
 		const float six_peak = normalized_peak(render_left(six_channels, kSampleRate));
 
-		YmfmYm2612Device three_channels(kYm2612Clock, kSampleRate);
+		Ym2612Chip three_channels(kYm2612Clock);
 		configure_loud_note(three_channels, 3);
 		const float three_peak = normalized_peak(render_left(three_channels, kSampleRate));
 
@@ -90,12 +90,12 @@ namespace
 	bool test_chip_types()
 	{
 		bool ok = true;
-		YmfmYm2612Device ladder(kYm2612Clock, kSampleRate, Ym2612ChipType::Ym2612);
+		Ym2612Chip ladder(kYm2612Clock, Ym2612ChipType::Ym2612);
 		auto ladder_idle = render_left(ladder, 16);
 		for (int32_t sample : ladder_idle)
 			ok &= check(sample == 504, "YM2612 raw idle output should be exactly 504");
 
-		YmfmYm2612Device clean(kYm2612Clock, kSampleRate, Ym2612ChipType::Ym3438);
+		Ym2612Chip clean(kYm2612Clock, Ym2612ChipType::Ym3438);
 		auto clean_idle = render_left(clean, 16);
 		for (int32_t sample : clean_idle)
 			ok &= check(sample == 0, "YM3438 raw idle output should be exactly zero");
@@ -160,15 +160,17 @@ namespace
 	// Peak-to-peak span of a PSG tone, once the filter has settled.
 	int32_t psg_span(uint16_t period)
 	{
-		MameSn76496Device device(kSn76496Clock, kSampleRate);
+		Sn76496Chip device(kSn76496Clock);
+		LibvgmResampler resampler(device, kSampleRate);
 		device.write(0, 0, 0x80 | (period & 0x0f));
 		device.write(0, 0, (period >> 4) & 0x3f);
 		device.write(0, 0, 0x90); // channel 0 at full volume
-		std::vector<WAVE_32BS> out(kSampleRate);
-		device.get_sample(out.data(), kSampleRate);
+		std::vector<StereoSample> out(kSampleRate);
+		for (StereoSample &sample : out)
+			resampler.add_sample(sample);
 		const auto [low, high] = std::minmax_element(out.begin() + kSampleRate / 2, out.end(),
-				[](const WAVE_32BS &a, const WAVE_32BS &b) { return a.L < b.L; });
-		return high->L - low->L;
+				[](const StereoSample &a, const StereoSample &b) { return a.left < b.left; });
+		return high->left - low->left;
 	}
 
 	bool test_device_lowpass()
@@ -180,14 +182,14 @@ namespace
 	// Peak-to-peak span of the preview's left output over `frames`.
 	int32_t preview_span(PreviewSynth &preview, uint32_t frames)
 	{
-		std::vector<WAVE_32BS> out(frames, WAVE_32BS{0, 0});
+		std::vector<StereoSample> out(frames, StereoSample{});
 		preview.render(out.data(), static_cast<int>(frames));
 		int32_t low = INT32_MAX;
 		int32_t high = INT32_MIN;
 		for (const auto &sample : out)
 		{
-			low = std::min(low, sample.L);
-			high = std::max(high, sample.L);
+			low = std::min(low, sample.left);
+			high = std::max(high, sample.left);
 		}
 		return high - low;
 	}
@@ -200,7 +202,7 @@ namespace
 		bool ok = true;
 		for (const auto *env : {&loop_out, &sustain_last})
 		{
-			PreviewSynth preview(kSampleRate, Ym2612ChipType::Ym2612);
+			PreviewSynth preview(kSampleRate, Ym2612ChipType::Ym2612, make_resampler<LibvgmResampler>);
 			preview.load_psg(env->data(), static_cast<int>(env->size()));
 			preview.set_mode(PreviewSynth::Mode::PsgTone);
 			preview.note_on(60, 100);
@@ -213,8 +215,8 @@ namespace
 		return ok;
 	}
 
-	// Holds a note and plays more short ones than there are voices.
-	bool test_preview_held_note(PreviewSynth::Mode mode)
+	// Four sines that sound until key off.
+	std::vector<uint8_t> organ_instrument()
 	{
 		std::vector<uint8_t> fm(30, 0);
 		for (int op = 0; op < 4; op++)
@@ -225,9 +227,16 @@ namespace
 		}
 		fm[28] = 0x07;
 		fm[29] = 24 << 1;
+		return fm;
+	}
+
+	// Holds a note and plays more short ones than there are voices.
+	bool test_preview_held_note(PreviewSynth::Mode mode)
+	{
+		const std::vector<uint8_t> fm = organ_instrument();
 		// Holds until key off, then takes 15 frames to end.
 		const std::vector<uint8_t> psg = {0x10, 0x01, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x00};
-		PreviewSynth preview(kSampleRate, Ym2612ChipType::Ym2612);
+		PreviewSynth preview(kSampleRate, Ym2612ChipType::Ym2612, make_resampler<LibvgmResampler>);
 		preview.load_fm(fm.data(), static_cast<int>(fm.size()));
 		preview.load_psg(psg.data(), static_cast<int>(psg.size()));
 		preview.set_mode(mode);
@@ -248,7 +257,7 @@ namespace
 	{
 		// Full volume for 30 frames, half a second.
 		const std::vector<uint8_t> env = {0xf0, 0xf0, 0x00};
-		PreviewSynth preview(kSampleRate, Ym2612ChipType::Ym2612);
+		PreviewSynth preview(kSampleRate, Ym2612ChipType::Ym2612, make_resampler<LibvgmResampler>);
 		preview.load_psg(env.data(), static_cast<int>(env.size()));
 		preview.set_mode(PreviewSynth::Mode::PsgTone);
 		preview.note_on(60, 100);

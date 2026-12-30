@@ -1,9 +1,8 @@
 #include "audio/playback.h"
 
-#include <algorithm>
-#include <cstring>
 #include <stdexcept>
 
+#include "audio/libvgm_resampler.h"
 #include "common/exception_text.h"
 #include "song.h"
 #include "song_blob.h"
@@ -20,24 +19,20 @@ namespace
 	}
 }
 
+Playback::Playback() : PreviewPlayback(make_resampler<LibvgmResampler>)
+{
+}
+
 bool Playback::init(uint32_t rate)
 {
 	sample_rate = rate;
-	try
-	{
-		error.reserve(256);
-	}
-	catch (...)
-	{
-		return false;
-	}
-	return true;
+	return PreviewPlayback::init(rate);
 }
 
 bool Playback::load(const uint8_t *data, size_t size, uint32_t start_tick)
 {
 	renderer.reset();
-	error.clear();
+	set_error("");
 	try
 	{
 		renderer = std::make_unique<VgmAudioRenderer>(read_song(data, size), sample_rate, start_tick);
@@ -54,7 +49,7 @@ bool Playback::load(const uint8_t *data, size_t size, uint32_t start_tick)
 
 bool Playback::relink(const uint8_t *data, size_t size)
 {
-	error.clear();
+	set_error("");
 	if (!is_playing())
 		return true;
 	std::shared_ptr<Song> song;
@@ -82,11 +77,9 @@ void Playback::set_mute_mask(int chip_id, uint32_t mask)
 
 void Playback::set_ym2612_chip_type(Ym2612ChipType type)
 {
-	chip_type = type;
+	PreviewPlayback::set_ym2612_chip_type(type);
 	if (renderer)
-		renderer->set_ym2612_chip_type(chip_type);
-	if (preview_synth)
-		preview_synth->set_ym2612_chip_type(chip_type);
+		renderer->set_ym2612_chip_type(type);
 }
 
 void Playback::set_stop_at_pcm_end(bool enabled)
@@ -95,55 +88,11 @@ void Playback::set_stop_at_pcm_end(bool enabled)
 		renderer->set_stop_at_pcm_end(enabled);
 }
 
-void Playback::preview_init(uint32_t rate)
+void Playback::add_song(StereoSample *mix, uint32_t frames)
 {
-	try
-	{
-		preview_synth = std::make_unique<PreviewSynth>(rate, chip_type);
-	}
-	catch (...)
-	{
-		preview_synth.reset();
-	}
-	// The output stage is the song's while one plays.
-	if (!is_playing())
-		dc_blocker.reset();
-}
-
-void Playback::render(float *left, float *right, uint32_t frames)
-{
-	const bool has_song = is_playing();
-	const bool has_preview = preview_synth && preview_synth->is_active();
-	if (!has_song && !has_preview)
-	{
-		std::fill(left, left + frames, 0.0f);
-		std::fill(right, right + frames, 0.0f);
-		return;
-	}
-
-	std::memset(mix, 0, frames * sizeof(WAVE_32BS));
-	if (has_song)
-	{
-		renderer->get_sample(mix, static_cast<int>(frames));
-		if (renderer->is_finished() && !renderer->last_error().empty())
-			set_error(renderer->last_error().c_str());
-	}
-	if (has_preview)
-		preview_synth->render(mix, static_cast<int>(frames));
-
-	for (uint32_t i = 0; i < frames; ++i)
-		dc_blocker.to_output(mix[i].L, mix[i].R, left[i], right[i]);
-}
-
-void Playback::set_error(const char *text)
-{
-	try
-	{
-		error = text;
-	}
-	catch (...)
-	{
-	}
+	renderer->get_sample(mix, static_cast<int>(frames));
+	if (renderer->is_finished() && !renderer->last_error().empty())
+		set_error(renderer->last_error().c_str());
 }
 
 void Playback::set_exception_error()

@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 
-#include "audio/ymfm_ym2612_device.h"
+#include "preview/ym2612_chip.h"
 #include "song.h"
 #include "song/mml_compile.h"
 

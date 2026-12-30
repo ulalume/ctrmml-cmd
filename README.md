@@ -157,6 +157,6 @@ This project is used here:
 
 ## License
 
-GPL v2
+GPL v2. The files in `src/preview` are under the [MIT License](src/preview/LICENSE).
 
 Third party licenses: [licenses/THIRD_PARTY_NOTICES.md](licenses/THIRD_PARTY_NOTICES.md)

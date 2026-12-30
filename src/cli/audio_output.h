@@ -4,8 +4,8 @@
 #include <memory>
 #include <mutex>
 
-#include "audio/dc_blocker.h"
 #include "audio/vgm_audio_renderer.h"
+#include "preview/dc_blocker.h"
 
 struct ma_device;
 

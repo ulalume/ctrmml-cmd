@@ -2,10 +2,12 @@
 
 #include <bitset>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
-#include "audio/mame_sn76496_device.h"
-#include "audio/ymfm_ym2612_device.h"
+#include "resampler.h"
+#include "sn76496_chip.h"
+#include "ym2612_chip.h"
 
 //! Plays single notes with one FM instrument and one PSG envelope.
 class PreviewSynth
@@ -20,7 +22,7 @@ public:
 		PeriodicNoise = 4,
 	};
 
-	PreviewSynth(uint32_t sample_rate, Ym2612ChipType chip_type);
+	PreviewSynth(uint32_t sample_rate, Ym2612ChipType chip_type, ResamplerFactory make_resampler);
 
 	//! Takes an FM instrument of 30 bytes from MDSDRV data.
 	void load_fm(const uint8_t *data, int len);
@@ -41,7 +43,7 @@ public:
 	void all_notes_off();
 
 	//! Adds `frames` samples to `output`.
-	void render(WAVE_32BS *output, int frames);
+	void render(StereoSample *output, int frames);
 	//! Whether a note is held or was heard in the last half second.
 	bool is_active() const;
 
@@ -80,8 +82,10 @@ private:
 	void step_envelope(int ch);
 
 	const uint32_t sample_rate;
-	YmfmYm2612Device ym2612;
-	MameSn76496Device sn76496;
+	Ym2612Chip ym2612;
+	Sn76496Chip sn76496;
+	const std::unique_ptr<Resampler> ym2612_output;
+	const std::unique_ptr<Resampler> sn76496_output;
 
 	Mode mode = Mode::Fm;
 	bool mono = false;
