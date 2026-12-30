@@ -21,11 +21,13 @@ CLI for ctrmml playback, export, and highlight streaming.
     - `-o <mdsseq.bin> <mdspcm.bin>` or `--output <mdsseq.bin> <mdspcm.bin>`
     - `-i <mdsseq.inc>` or `--asm-header <mdsseq.inc>`
     - `-h <mdsseq.h>` or `--c-header <mdsseq.h>`
+    - `--text <input.mml> <file>` (use the text of `file` for an input)
   - Inputs can be `.mml` or `.mds`
   - Outputs default to `mdsseq.bin` and `mdspcm.bin` in the current working directory
   - `--info` (print the [sizes](#info-output) instead of writing files)
 - `quickrom [--out <rom.bin>] <input files...>`
   - Generates `mdsseq/mdspcm` from the given `.mml/.mds` inputs and patches them into a template ROM.
+  - `--text <input.mml> <file>` (use the text of `file` for an input)
   - `--info` (print the [sizes](#info-output) instead of writing a ROM)
 - `check <path>` or `check --stdin --path <path>`
   - Options:

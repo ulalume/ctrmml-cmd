@@ -5,6 +5,8 @@
 #include <string>
 #include <vector>
 
+#include "export/mdslink_tool.h"
+
 //! Song numbers from `min` to `max`; none if both are 0 or `min` is larger.
 struct IdRange
 {
@@ -25,7 +27,7 @@ struct RomSummary
 
 //! Links MML and .mds files and writes them into the embedded player ROM. An
 //! empty path writes nothing. Throws a std::exception on failure.
-RomSummary build_rom(const std::vector<std::string> &inputs, const std::string &out_path);
+RomSummary build_rom(const std::vector<std::string> &inputs, const std::string &out_path, const TextFiles &texts = {});
 
 //! The sizes and addresses of a ROM, for people to read.
 std::string format_rom_summary(const RomSummary &summary);

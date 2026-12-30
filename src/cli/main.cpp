@@ -104,9 +104,15 @@ namespace
 				.end_object().str() << std::endl;
 	}
 
+	CliOption text_files_option(TextFiles &out)
+	{
+		return {{"--text"}, 2, [&out](const std::string *values) { out[values[0]] = values[1]; }};
+	}
+
 	int run_mdslink(const CliArgs &args)
 	{
 		MdslinkPaths paths;
+		TextFiles texts;
 		bool info = false;
 		const CliArgs inputs = parse_options(args, {
 				{{"-o", "--output"}, 2, [&](const std::string *values) {
@@ -115,9 +121,10 @@ namespace
 				}},
 				text_option({"-h", "--c-header"}, paths.c_header),
 				text_option({"-i", "--asm-header"}, paths.asm_header),
+				text_files_option(texts),
 				flag_option({"--info"}, info),
 		});
-		const MdslinkOutput output = link_songs(inputs);
+		const MdslinkOutput output = link_songs(inputs, texts);
 		if (info)
 		{
 			const size_t song_size = output.seq_data.size();
@@ -133,9 +140,11 @@ namespace
 	int run_quickrom(const CliArgs &args)
 	{
 		std::string out_path;
+		TextFiles texts;
 		bool info = false;
 		const CliArgs inputs = parse_options(args, {
 				text_option({"--out"}, out_path),
+				text_files_option(texts),
 				flag_option({"--info"}, info),
 		});
 		for (const std::string &input : inputs)
@@ -147,7 +156,7 @@ namespace
 			throw UsageError();
 		if (info)
 		{
-			const RomSummary summary = build_rom(inputs, "");
+			const RomSummary summary = build_rom(inputs, "", texts);
 			print_link_info(summary.rom_size, summary.seq_offset, summary.seq_size, summary.pcm_size);
 			return 0;
 		}
@@ -156,7 +165,7 @@ namespace
 			const std::string stem = std::filesystem::path(inputs.front()).stem().string();
 			out_path = (std::filesystem::current_path() / ((stem.empty() ? "song" : stem) + ".bin")).string();
 		}
-		const RomSummary summary = build_rom(inputs, out_path);
+		const RomSummary summary = build_rom(inputs, out_path, texts);
 		std::cout << "wrote " << out_path << "\n" << format_rom_summary(summary) << "\n";
 		return 0;
 	}

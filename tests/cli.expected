@@ -218,6 +218,17 @@ replace seq+0008 with 0003 (Envelope)
 put seq 01 (BGM.song_blob_pcm) at 003e
 put seq 02 (SE.group_se) at 006e
 {"size":67936,"driver_size":32768,"song_size":140,"pcm_size":2400}
+$ ctrmml-cmd quickrom --info --text syntax_error.mml group_se.mml syntax_error.mml
+[1/1] syntax_error.mml
+replace seq+0008 with 0000 (Envelope)
+put seq 01 (SE.syntax_error) at 000c
+{"size":65536,"driver_size":32768,"song_size":38,"pcm_size":0}
+$ ctrmml-cmd mdslink --info --text song_blob_pcm/song_blob_pcm.mml syntax_error.mml song_blob_pcm/song_blob_pcm.mml
+[1/1] song_blob_pcm/song_blob_pcm.mml
+stderr: song_blob_pcm/song_blob_pcm.mml:2:13: unknown MML command
+stderr: A c d {e/f} z
+stderr:             ^
+exit code 1
 $ ctrmml-cmd quickrom --bogus
 stderr: unknown option: --bogus
 exit code 1
