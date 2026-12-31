@@ -40,10 +40,10 @@ void AudioOutput::data_callback(ma_device *device, void *output, const void *, u
 	const auto lock = self.lock_renderer();
 	for (uint32_t i = 0; i < frames; ++i)
 	{
-		WAVE_32BS mix{};
+		StereoSample mix{};
 		self.renderer.get_sample(&mix, 1);
 		float left, right;
-		self.dc_blocker.to_output(mix.L, mix.R, left, right);
+		self.dc_blocker.to_output(mix.left, mix.right, left, right);
 		*samples++ = static_cast<int16_t>(left * 32767.0f);
 		*samples++ = static_cast<int16_t>(right * 32767.0f);
 	}

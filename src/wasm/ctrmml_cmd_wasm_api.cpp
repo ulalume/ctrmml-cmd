@@ -18,6 +18,7 @@
 #include "song/cursor_instrument.h"
 #include "song/highlight_tracker.h"
 #include "song/mml_compile.h"
+#include "song/track_data.h"
 #include "song_blob.h"
 
 namespace
@@ -31,7 +32,7 @@ namespace
 	std::string g_last_error;
 	std::string g_quickrom_info;
 	std::string g_mdslink_info;
-	VgmLoop g_vgm_loop;
+	VgmInfo g_vgm_info;
 
 	// Returned text lives until the next call that returns JSON.
 	const char *return_json(std::string json)
@@ -181,17 +182,17 @@ extern "C" void ctrmml_cmd_wasm_set_ym2612_chip_type(int chip_type)
 extern "C" int ctrmml_cmd_wasm_export_vgm(const char *text, const char *base_dir, const char *out_path)
 {
 	return run([&] {
-		g_vgm_loop = {};
+		g_vgm_info = {};
 		require(out_path);
-		g_vgm_loop = export_vgm(editor_text(text, base_dir), out_path);
+		g_vgm_info = export_vgm(editor_text(text, base_dir), out_path);
 	});
 }
 
 extern "C" const uint32_t *ctrmml_cmd_wasm_get_vgm_loop()
 {
 	static uint32_t values[2];
-	values[0] = g_vgm_loop.pass;
-	values[1] = g_vgm_loop.lines_up;
+	values[0] = g_vgm_info.pass;
+	values[1] = g_vgm_info.lines_up;
 	return values;
 }
 
@@ -240,22 +241,7 @@ extern "C" const char *ctrmml_cmd_wasm_get_last_error()
 extern "C" const int32_t *ctrmml_cmd_wasm_get_track_data()
 {
 	static std::vector<int32_t> data;
-	data.clear();
-	const auto append = [](auto... values) { (data.push_back(static_cast<int32_t>(values)), ...); };
-
-	append(g_compiled.song ? g_compiled.song->get_ppqn() : 0, g_compiled.tracks.size());
-	for (const auto &[track_id, info] : g_compiled.tracks)
-	{
-		append(track_id, info.length, info.loop_start, info.loop_length, info.events.size());
-		for (const auto &[tick, event] : info.events)
-		{
-			append(tick, event.note, event.on_time, event.volume, event.transpose, event.instrument);
-			if (event.position)
-				append(event.position->get_line(), event.position->get_column());
-			else
-				append(-1, -1);
-		}
-	}
+	data = track_data(g_compiled);
 	return data.data();
 }
 

@@ -104,14 +104,14 @@ namespace
 	}
 }
 
-RomSummary build_rom(const std::vector<std::string> &inputs, const std::string &out_path)
+RomSummary build_rom(const std::vector<std::string> &inputs, const std::string &out_path, const TextFiles &texts)
 {
 	std::vector<uint8_t> rom(ctrmml_embedded::kTemplateRomData,
 			ctrmml_embedded::kTemplateRomData + ctrmml_embedded::kTemplateRomSize);
 	const auto [seq_offset, seq_slot_size, template_pcm_offset, pcm_slot_size] = read_marker(rom, "CTRMROM0");
 	const auto [bgm_min_offset, bgm_max_offset, se_min_offset, se_max_offset] = read_marker(rom, "CTRMCFG0");
 
-	const MdslinkOutput linked = link_songs(inputs);
+	const MdslinkOutput linked = link_songs(inputs, texts);
 	RomSummary summary;
 	summary.seq_size = linked.seq_data.size();
 	summary.pcm_size = linked.pcm_data.size();
@@ -142,7 +142,8 @@ RomSummary build_rom(const std::vector<std::string> &inputs, const std::string &
 	write_be(rom, kHeaderRomEnd, 4, static_cast<uint32_t>(rom.size() - 1));
 	write_be(rom, kHeaderChecksum, 2, checksum(rom));
 
-	write_binary_file(out_path, rom);
+	if (!out_path.empty())
+		write_binary_file(out_path, rom);
 	summary.rom_size = rom.size();
 	return summary;
 }

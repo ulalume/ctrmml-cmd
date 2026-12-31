@@ -6,9 +6,10 @@
 #include <string>
 #include <vector>
 
-#include "audio/mame_sn76496_device.h"
-#include "audio/ymfm_ym2612_device.h"
+#include "audio/libvgm_resampler.h"
 #include "driver.h"
+#include "preview/sn76496_chip.h"
+#include "preview/ym2612_chip.h"
 #include "song.h"
 #include "vgm.h"
 
@@ -20,13 +21,15 @@ public:
 	VgmAudioRenderer(std::shared_ptr<Song> song, uint32_t sample_rate, uint32_t start_tick = 0);
 
 	//! Adds `count` samples to `output`. An error ends the song.
-	void get_sample(WAVE_32BS *output, int count);
+	void get_sample(StereoSample *output, int count);
 	bool is_finished() const { return finished; }
 	const std::string &last_error() const { return error; }
 	uint32_t ticks() const { return driver->get_player_ticks(); }
 	int loop_count() const { return driver->get_loop_count(); }
 
-	//! `chip_id` is that of VGM: 0 for the PSG and 2 for the YM2612.
+	//! Silences the channels whose bits are set, also after relink_song().
+	//! `chip_id` is that of VGM: 0 for the PSG and 2 for the YM2612; others
+	//! are ignored.
 	void set_mute_mask(int chip_id, uint32_t mask);
 	void set_ym2612_chip_type(Ym2612ChipType chip_type);
 	//! Finish playback once PCM output ends: the DAC stream reaches the end
@@ -69,8 +72,10 @@ private:
 	bool dac_enabled = false;
 	std::string error;
 
-	std::optional<MameSn76496Device> sn76496;
-	std::optional<YmfmYm2612Device> ym2612;
+	std::optional<Sn76496Chip> sn76496;
+	std::optional<Ym2612Chip> ym2612;
+	std::optional<LibvgmResampler> sn76496_output;
+	std::optional<LibvgmResampler> ym2612_output;
 	DacStream dac;
 
 	std::shared_ptr<Song> song;

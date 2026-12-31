@@ -25,6 +25,14 @@ namespace
 		return RIFF(data);
 	}
 
+	MmlSource mml_input(const std::string &path, const TextFiles &texts)
+	{
+		MmlSource source = mml_file(path);
+		if (const auto text = texts.find(path); text != texts.end())
+			source.text = mml_file(text->second).text;
+		return source;
+	}
+
 	std::string song_name(const std::string &path)
 	{
 		const std::string stem = std::filesystem::path(path).stem().string();
@@ -43,7 +51,7 @@ namespace
 	}
 }
 
-MdslinkOutput link_songs(const std::vector<std::string> &inputs)
+MdslinkOutput link_songs(const std::vector<std::string> &inputs, const TextFiles &texts)
 {
 	if (inputs.empty())
 		throw std::runtime_error("no input specified");
@@ -54,7 +62,7 @@ MdslinkOutput link_songs(const std::vector<std::string> &inputs)
 		const std::string &path = inputs[i];
 		std::cout << "[" << (i + 1) << "/" << inputs.size() << "] " << path << "\n";
 		const bool is_mds = path.size() >= 4 && iequal(path.substr(path.size() - 4), ".mds");
-		RIFF mds = is_mds ? load_mds_file(path) : MDSDRV_Converter(*compile_mml(mml_file(path)).song).get_mds();
+		RIFF mds = is_mds ? load_mds_file(path) : MDSDRV_Converter(*compile_mml(mml_input(path, texts)).song).get_mds();
 		linker.add_song(mds, song_name(path));
 	}
 

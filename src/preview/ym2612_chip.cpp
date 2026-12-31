@@ -1,20 +1,20 @@
-#include "audio/ymfm_ym2612_device.h"
+#include "ym2612_chip.h"
 
 #include <ymfm_opn.h>
 
 namespace
 {
-	constexpr uint16_t kVolume = 0x100;
+	constexpr int32_t kMixLevel = 0x100;
 	constexpr uint8_t kKeyRegister = 0x28;
 	constexpr int kDacChannel = 5;
 }
 
-class YmfmYm2612Device::Chip : private ymfm::ymfm_interface, public ymfm::ym2612
+class Ym2612Chip::Emulator : private ymfm::ymfm_interface, public ymfm::ym2612
 {
 public:
 	static constexpr uint32_t kAllChannels = fm_engine::ALL_CHANNELS;
 
-	Chip() : ymfm::ym2612(static_cast<ymfm::ymfm_interface &>(*this))
+	Emulator() : ymfm::ym2612(static_cast<ymfm::ymfm_interface &>(*this))
 	{
 		reset();
 	}
@@ -57,21 +57,20 @@ public:
 	}
 };
 
-YmfmYm2612Device::YmfmYm2612Device(uint32_t clock, uint32_t output_rate, Ym2612ChipType type)
-		: YmfmYm2612Device(std::make_unique<Chip>(), clock, output_rate, type)
+Ym2612Chip::Ym2612Chip(uint32_t clock, Ym2612ChipType type)
+		: Ym2612Chip(std::make_unique<Emulator>(), clock, type)
 {
 }
 
-YmfmYm2612Device::YmfmYm2612Device(std::unique_ptr<Chip> new_chip, uint32_t clock, uint32_t output_rate, Ym2612ChipType type)
-		: SoundDevice(new_chip->sample_rate(clock), output_rate, kVolume), chip(std::move(new_chip)), chip_type(type),
-		  channels(Chip::kAllChannels)
+Ym2612Chip::Ym2612Chip(std::unique_ptr<Emulator> new_emulator, uint32_t clock, Ym2612ChipType type)
+		: SoundChip(new_emulator->sample_rate(clock), kMixLevel), emulator(std::move(new_emulator)), chip_type(type),
+		  channels(Emulator::kAllChannels)
 {
-	start_resampler();
 }
 
-YmfmYm2612Device::~YmfmYm2612Device() = default;
+Ym2612Chip::~Ym2612Chip() = default;
 
-void YmfmYm2612Device::write(uint8_t port, uint8_t reg, uint8_t data)
+void Ym2612Chip::write(uint8_t port, uint8_t reg, uint8_t data)
 {
 	if (port == 0 && reg == kKeyRegister)
 	{
@@ -82,33 +81,33 @@ void YmfmYm2612Device::write(uint8_t port, uint8_t reg, uint8_t data)
 		{
 			// The chip restarts an envelope if it sees the operator keyed off
 			// for a sample. The operators that stay on are left alone.
-			chip->write(0, kKeyRegister);
-			chip->write(1, (keyed_operators[channel] & ~starting) | channel);
-			Chip::output_data ignored;
-			chip->generate(&ignored);
+			emulator->write(0, kKeyRegister);
+			emulator->write(1, (keyed_operators[channel] & ~starting) | channel);
+			Emulator::output_data ignored;
+			emulator->generate(&ignored);
 		}
 		keyed_operators[channel] = operators;
 	}
-	chip->write(port * 2, reg);
-	chip->write(port * 2 + 1, data);
+	emulator->write(port * 2, reg);
+	emulator->write(port * 2 + 1, data);
 }
 
-void YmfmYm2612Device::render(DEV_SMPL **outputs, uint32_t samples)
+void Ym2612Chip::generate(int32_t *left, int32_t *right, uint32_t count)
 {
-	for (uint32_t i = 0; i < samples; i++)
+	for (uint32_t i = 0; i < count; i++)
 	{
-		const Chip::output_data sample = chip->generate_channels(channels, chip_type);
-		outputs[0][i] = sample.data[0];
-		outputs[1][i] = sample.data[1];
+		const Emulator::output_data sample = emulator->generate_channels(channels, chip_type);
+		left[i] = sample.data[0];
+		right[i] = sample.data[1];
 	}
 }
 
-void YmfmYm2612Device::set_mute_mask(uint32_t mask)
+void Ym2612Chip::set_mute_mask(uint32_t mask)
 {
-	channels = Chip::kAllChannels & ~mask;
+	channels = Emulator::kAllChannels & ~mask;
 }
 
-void YmfmYm2612Device::set_chip_type(Ym2612ChipType type)
+void Ym2612Chip::set_chip_type(Ym2612ChipType type)
 {
 	chip_type = type;
 }

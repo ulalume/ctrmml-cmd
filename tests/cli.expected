@@ -73,13 +73,24 @@ stderr:   ctrmml-cmd play --stdin --path <path> [--follow] [--hot-reload]
 stderr:   ctrmml-cmd stop
 stderr:   ctrmml-cmd check [--json] <file>
 stderr:   ctrmml-cmd find-cursor-tick [--stdin --path <path>] [--line N --col M] <file>
+stderr:   ctrmml-cmd tracks [--stdin --path <path>] <file>
 stderr:   ctrmml-cmd mdslink [options] <input files...>
+stderr:   ctrmml-cmd mdslink --info <input files...>
 stderr:   ctrmml-cmd quickrom [--out rom.bin] <input files...>
+stderr:   ctrmml-cmd quickrom --info <input files...>
 stderr:   ctrmml-cmd export <file> --vgm|--wav [--out path] [--chip-type ym2612|ym3438]
+stderr:   ctrmml-cmd export <file> --info
 exit code 1
 $ ctrmml-cmd find-cursor-tick --line 3
 {"error":"no input file"}
 exit code 1
+$ ctrmml-cmd tracks tracks.mml
+{"ppqn":24,"tracks":[{"id":0,"length":96,"loop_start":24,"loop_length":72,"events":[[0,36,24,12,0,1,3,15],[24,38,12,12,2,1,3,23],[36,38,12,12,2,1,3,23],[48,0,0,12,2,1,3,28],[72,40,24,12,2,1,3,30]]},{"id":7,"length":96,"loop_start":-1,"loop_length":0,"events":[[0,48,96,0,0,1,4,8]]}]}
+$ ctrmml-cmd tracks --stdin --path sub/song.mml < syntax_error.mml
+{"error":"<dir>/sub/song.mml:2:13: unknown MML command\nA c d {e/f} z\n            ^"}
+exit code 1
+$ ctrmml-cmd tracks --stdin
+{"ppqn":24,"tracks":[]}
 $ ctrmml-cmd mdslink -o out.bin out_pcm.bin -h out.h -i out.inc song_blob_fm_psg.mml group_se.mml song_blob_pcm/song_blob_pcm.mml
 [1/3] song_blob_fm_psg.mml
 replace seq+0014 with 0000 (Envelope)
@@ -111,6 +122,16 @@ stderr: syntax_error.mml:2:13: unknown MML command
 stderr: A c d {e/f} z
 stderr:             ^
 exit code 1
+$ ctrmml-cmd mdslink --info song_blob_pcm/song_blob_pcm.mml group_se.mml
+[1/2] song_blob_pcm/song_blob_pcm.mml
+replace seq+000c with 0000 (Envelope)
+replace seq+000e with 0001 (PCM header)
+replace seq+0010 with 0002 (PCM header)
+[2/2] group_se.mml
+replace seq+0008 with 0003 (Envelope)
+put seq 01 (BGM.song_blob_pcm) at 003e
+put seq 02 (SE.group_se) at 006e
+{"size":2744,"driver_size":0,"song_size":140,"pcm_size":2400}
 $ ctrmml-cmd mdslink no_such_file.mds
 [1/1] no_such_file.mds
 stderr: Couldn't open no_such_file.mds
@@ -187,6 +208,27 @@ rom         65536 / 4194304 bytes (1.56%)
   pcm            0 bytes  [0x10000-0x10000]
   ids     BGM none, SE 1..1
 wrote out.bin: cksum 1037335482 65536
+$ ctrmml-cmd quickrom --info song_blob_pcm/song_blob_pcm.mml group_se.mml
+[1/2] song_blob_pcm/song_blob_pcm.mml
+replace seq+000c with 0000 (Envelope)
+replace seq+000e with 0001 (PCM header)
+replace seq+0010 with 0002 (PCM header)
+[2/2] group_se.mml
+replace seq+0008 with 0003 (Envelope)
+put seq 01 (BGM.song_blob_pcm) at 003e
+put seq 02 (SE.group_se) at 006e
+{"size":67936,"driver_size":32768,"song_size":140,"pcm_size":2400}
+$ ctrmml-cmd quickrom --info --text syntax_error.mml group_se.mml syntax_error.mml
+[1/1] syntax_error.mml
+replace seq+0008 with 0000 (Envelope)
+put seq 01 (SE.syntax_error) at 000c
+{"size":65536,"driver_size":32768,"song_size":38,"pcm_size":0}
+$ ctrmml-cmd mdslink --info --text song_blob_pcm/song_blob_pcm.mml syntax_error.mml song_blob_pcm/song_blob_pcm.mml
+[1/1] song_blob_pcm/song_blob_pcm.mml
+stderr: song_blob_pcm/song_blob_pcm.mml:2:13: unknown MML command
+stderr: A c d {e/f} z
+stderr:             ^
+exit code 1
 $ ctrmml-cmd quickrom --bogus
 stderr: unknown option: --bogus
 exit code 1
@@ -197,9 +239,13 @@ stderr:   ctrmml-cmd play --stdin --path <path> [--follow] [--hot-reload]
 stderr:   ctrmml-cmd stop
 stderr:   ctrmml-cmd check [--json] <file>
 stderr:   ctrmml-cmd find-cursor-tick [--stdin --path <path>] [--line N --col M] <file>
+stderr:   ctrmml-cmd tracks [--stdin --path <path>] <file>
 stderr:   ctrmml-cmd mdslink [options] <input files...>
+stderr:   ctrmml-cmd mdslink --info <input files...>
 stderr:   ctrmml-cmd quickrom [--out rom.bin] <input files...>
+stderr:   ctrmml-cmd quickrom --info <input files...>
 stderr:   ctrmml-cmd export <file> --vgm|--wav [--out path] [--chip-type ym2612|ym3438]
+stderr:   ctrmml-cmd export <file> --info
 exit code 1
 $ ctrmml-cmd export channel_pan_clear.mml --vgm --out out.vgm
 wrote out.vgm
@@ -212,6 +258,15 @@ stderr: :4:9: Panning not supported for PSG channels
 exit code 1
 $ ctrmml-cmd export channel_macro_repro.mml --wav --out out.wav
 stderr: :4:9: Panning not supported for PSG channels
+exit code 1
+$ ctrmml-cmd export song_blob_pcm/song_blob_pcm.mml --info
+{"size":3668,"pcm_size":2407,"intro_samples":152145,"loop_samples":0,"pass_samples":0,"lines_up":true}
+$ ctrmml-cmd export --stdin --path loop.mml --info <<< $'A t120 c4 L c2\nB r1 L c4.'
+{"size":543,"pcm_size":0,"intro_samples":88935,"loop_samples":133035,"pass_samples":33075,"lines_up":true}
+$ ctrmml-cmd export syntax_error.mml --info
+stderr: syntax_error.mml:2:13: unknown MML command
+stderr: A c d {e/f} z
+stderr:             ^
 exit code 1
 $ ctrmml-cmd export channel_pan_clear.mml --chip-type ym1
 stderr: invalid chip type (expected ym2612 or ym3438)
@@ -229,6 +284,18 @@ $ ctrmml-cmd play --stdin --hot-reload < syntax_error.mml
 stderr: hot-reload: expected `UPDATE <bytes>`, got `#platform megadrive`
 stderr: ctrmml-cmd play: hot-reload expected initial UPDATE frame
 exit code 1
+$ ctrmml-cmd play --stdin --hot-reload <<< "MUTE 2"
+stderr: hot-reload: bad chip id or mask in `MUTE 2`
+stderr: ctrmml-cmd play: hot-reload expected initial UPDATE frame
+exit code 1
+$ ctrmml-cmd play --stdin --hot-reload <<< $'MUTE 2 63\nMUTE 0 15'
+stderr: ctrmml-cmd play: hot-reload expected initial UPDATE frame
+exit code 1
+$ ctrmml-cmd play --stdin --hot-reload <<< $'MUTE 2 63\nUPDATE 3\nA z'
+stderr: <stdin>:1:3: unknown MML command
+stderr: A z
+stderr:   ^
+exit code 1
 $ ctrmml-cmd check no_such_file.mml
 stderr: failed to open file
 exit code 1
@@ -245,9 +312,13 @@ stderr:   ctrmml-cmd play --stdin --path <path> [--follow] [--hot-reload]
 stderr:   ctrmml-cmd stop
 stderr:   ctrmml-cmd check [--json] <file>
 stderr:   ctrmml-cmd find-cursor-tick [--stdin --path <path>] [--line N --col M] <file>
+stderr:   ctrmml-cmd tracks [--stdin --path <path>] <file>
 stderr:   ctrmml-cmd mdslink [options] <input files...>
+stderr:   ctrmml-cmd mdslink --info <input files...>
 stderr:   ctrmml-cmd quickrom [--out rom.bin] <input files...>
+stderr:   ctrmml-cmd quickrom --info <input files...>
 stderr:   ctrmml-cmd export <file> --vgm|--wav [--out path] [--chip-type ym2612|ym3438]
+stderr:   ctrmml-cmd export <file> --info
 exit code 1
 $ ctrmml-cmd no-such-command x
 stderr: Usage:
@@ -256,7 +327,11 @@ stderr:   ctrmml-cmd play --stdin --path <path> [--follow] [--hot-reload]
 stderr:   ctrmml-cmd stop
 stderr:   ctrmml-cmd check [--json] <file>
 stderr:   ctrmml-cmd find-cursor-tick [--stdin --path <path>] [--line N --col M] <file>
+stderr:   ctrmml-cmd tracks [--stdin --path <path>] <file>
 stderr:   ctrmml-cmd mdslink [options] <input files...>
+stderr:   ctrmml-cmd mdslink --info <input files...>
 stderr:   ctrmml-cmd quickrom [--out rom.bin] <input files...>
+stderr:   ctrmml-cmd quickrom --info <input files...>
 stderr:   ctrmml-cmd export <file> --vgm|--wav [--out path] [--chip-type ym2612|ym3438]
+stderr:   ctrmml-cmd export <file> --info
 exit code 1

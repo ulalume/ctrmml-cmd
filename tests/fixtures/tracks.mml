@@ -1,0 +1,5 @@
+#platform megadrive
+@1 psg 15>0:20
+*30 @1 o4 e
+A l4 @1 v12 o4 c L _2 [d8]2 r *30
+H @1 o5 c1
